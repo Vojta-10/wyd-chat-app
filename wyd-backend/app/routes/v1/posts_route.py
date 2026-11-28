@@ -117,11 +117,6 @@ async def like_post(
 
 
 # TODO(test): unlike (DELETE)
-#   - not logged in -> 401
-#   - unlike -> 200, is_liked false, like_count -1
-#   - unlike a post you never liked -> 200, like_count unchanged (never below 0)
-#   - user B's unlike never removes user A's like
-#   - unknown post -> 404
 #   - blocked in either direction / hidden post -> 404
 #   - post deleted between the unlike and the re-read -> 404, never a 500
 @posts_router.delete(
