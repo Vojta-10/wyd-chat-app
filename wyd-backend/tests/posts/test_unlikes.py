@@ -1,13 +1,13 @@
 from uuid import uuid7
 
 from asyncpg import CheckViolationError  # type: ignore[import-untyped]
-from pytest import raises
+from pytest import mark, raises
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.post import Post
-from tests.helpers import ClientFactory, LoginUser, PostType
+from tests.helpers import ClientFactory, LoginUser, PostType, get_like_count
 
 
 async def test_post_unlike_not_logged_in(
@@ -95,3 +95,49 @@ async def test_post_unlike_never_below_zero(
         excinfo.value.driver_exception.constraint_name
         == "ck_posts_ck_posts_non_negative_like_count"
     )
+
+
+@mark.parametrize("block_direction", ["owner_to_stranger", "stranger_to_owner"])
+async def test_post_unlike_blocked(
+    post: PostType, login: LoginUser, block_direction: str, session: AsyncSession
+) -> None:
+    created_post, owner = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    like = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert like.status_code == 200
+    if block_direction == "owner_to_stranger":
+        block = await owner.client.put(f"/v1/users/{stranger.username}/block")
+        assert block.status_code == 204
+    elif block_direction == "stranger_to_owner":
+        block = await stranger.client.put(f"/v1/users/{owner.username}/block")
+        assert block.status_code == 204
+
+    like_count = await get_like_count(created_post.id, session)
+    assert like_count == 0
+    unlike_response = await stranger.client.delete(f"/v1/posts/{created_post.id}/like")
+    assert unlike_response.status_code == 404
+    assert unlike_response.json()["detail"] == "Post not found"
+
+
+async def test_post_unlike_visibility_nobody(
+    post: PostType, login: LoginUser, session: AsyncSession
+) -> None:
+    created_post, owner = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    like = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert like.status_code == 200
+
+    set_visibility = await owner.client.patch(
+        "/v1/users/me/profile", json={"visibility": "nobody"}
+    )
+
+    assert set_visibility.status_code == 200
+
+    unlike_response = await stranger.client.delete(f"/v1/posts/{created_post.id}/like")
+    assert unlike_response.status_code == 404
+    assert unlike_response.json()["detail"] == "Post not found"
+
+    like_count = await get_like_count(created_post.id, session)
+    assert like_count == 1

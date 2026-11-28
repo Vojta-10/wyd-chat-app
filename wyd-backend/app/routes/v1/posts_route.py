@@ -117,7 +117,6 @@ async def like_post(
 
 
 # TODO(test): unlike (DELETE)
-#   - blocked in either direction / hidden post -> 404
 #   - post deleted between the unlike and the re-read -> 404, never a 500
 @posts_router.delete(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
