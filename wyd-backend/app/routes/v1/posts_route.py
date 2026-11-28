@@ -46,10 +46,6 @@ async def get_feed_posts(
 
 
 # TODO(test): GET /v1/posts/{post_id}
-#   - logged out -> 200, is_liked false; logged in as the liker -> is_liked true
-#   - unknown id -> 404; malformed id -> 422
-#   - post by an inactive author -> 404 (same as the feed)
-#   - author without a user_profiles row -> 200, display_name = username, pronouns ""
 #   - response has exactly the same shape as a feed item
 @posts_router.get(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
