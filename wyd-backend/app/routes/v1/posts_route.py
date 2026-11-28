@@ -60,12 +60,6 @@ async def get_post(
     return await get_post_service(session, post_id, user)
 
 
-# TODO(test): POST create
-#   - not logged in -> 401
-#   - 201, author = the logged-in user, like_count 0, is_liked false
-#   - body with "user_id" (or any extra field) -> 422 (cannot post as someone else)
-#   - description missing / "" / only spaces / 257 chars / control chars -> 422
-#   - "\r\n" is stored as "\n"
 @posts_router.post("/", status_code=status.HTTP_201_CREATED, response_model=PostPublic)
 async def create_new_post(
     session: SessionDep, user: GetCurrentUserDep, payload: PostCreate
@@ -74,17 +68,6 @@ async def create_new_post(
 
 
 # TODO(test): DELETE /v1/posts/{post_id} (security regression: IDOR)
-#   - not logged in -> 401
-#   - user B deletes user A's post -> 403 and the post still exists
-#   - owner deletes -> 204 with an empty body, then GET -> 404
-#   - unknown id -> 404; deleting twice -> second call 404
-#   - the post's post_likes rows are gone too (FK cascade)
-#   - hidden post -> 404, NOT 403 (403 would reveal that the post exists):
-#       - A blocked B, or B blocked A -> B deletes A's post -> 404
-#       - A's visibility is "nobody" -> B deletes A's post -> 404
-#       - A's visibility is "logged-in" -> B (logged in) deletes it -> 403
-#   - owner deletes own post with visibility "nobody" or "logged-in" -> 204
-#     (the author always sees their own posts)
 @posts_router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_post(
     session: SessionDep, post_id: UUID, user: GetCurrentUserDep
