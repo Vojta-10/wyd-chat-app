@@ -5,7 +5,6 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.schemas.post import PostPublic
 from tests.helpers import ClientFactory, LoginUser, PostFactory, PostType
 
 
@@ -170,6 +169,4 @@ async def test_post_feed_same_shape_as_single_get_post(post: PostType) -> None:
 
     feed_post_shape = await user.client.get("/v1/posts/")
     assert feed_post_shape.status_code == 200
-    validated_feed = PostPublic.model_validate(feed_post_shape.json()["posts"][0])
-    validated_get = PostPublic.model_validate(get_post_shape.json())
-    assert validated_feed == validated_get
+    assert feed_post_shape.json()["posts"][0] == get_post_shape.json()
