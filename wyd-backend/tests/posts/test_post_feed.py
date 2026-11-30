@@ -1,4 +1,6 @@
-from pytest import Subtests
+from uuid import UUID
+
+from pytest import Subtests, mark
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,3 +90,39 @@ async def test_post_feed_inactive_authors_posts_hidden(
         assert len(anonymous_response.json()["posts"]) == 2
         for post in anonymous_response.json()["posts"]:
             assert post["id"] != str(inactive_post.id)
+
+
+@mark.parametrize("number_of_posts, page_sizes", [(4, [2, 2]), (5, [2, 2, 1])])
+async def test_post_feed_pagination(
+    create_post: PostFactory,
+    login: LoginUser,
+    number_of_posts: int,
+    page_sizes: list[int],
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    reverse_creation_order: list[UUID] = []
+    for _ in range(number_of_posts):
+        post = await create_post(user)
+        reverse_creation_order.append(post.id)
+
+    reverse_creation_order.reverse()
+    page_size = 2
+
+    next_cursor = None
+    post_feed_seen: list[UUID] = []
+    params = {
+        "page_size": page_size,
+    }
+
+    for current_page in range(len(page_sizes)):
+        feed = await user.client.get("/v1/posts/", params=params)
+        assert feed.status_code == 200
+        params["cursor"] = feed.json()["next_cursor"]
+        assert len(feed.json()["posts"]) == page_sizes[current_page]
+        next_cursor = feed.json()["next_cursor"]
+        for post in feed.json()["posts"]:
+            post_feed_seen.append(UUID(post["id"]))
+
+    assert post_feed_seen == reverse_creation_order
+    assert next_cursor is None
