@@ -126,3 +126,36 @@ async def test_post_feed_pagination(
 
     assert post_feed_seen == reverse_creation_order
     assert next_cursor is None
+
+
+@mark.parametrize(
+    "param, value, type, loc",
+    [
+        ("page_size", 0, "greater_than_equal", ["query", "page_size"]),
+        ("page_size", 101, "less_than_equal", ["query", "page_size"]),
+        ("cursor", "abcd", "uuid_parsing", ["query", "cursor"]),
+    ],
+)
+async def test_post_feed_malformed(
+    create_client: ClientFactory,
+    param: str,
+    value: str | int,
+    type: str,
+    loc: list[str],
+) -> None:
+    client = create_client()
+    params = {param: value}
+    response = await client.get("/v1/posts/", params=params)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == type
+    assert response.json()["detail"][0]["loc"] == loc
+
+
+@mark.parametrize("param, value", [("page_size", 1), ("page_size", 100)])
+async def test_post_feed_valid_edge_cases(
+    create_client: ClientFactory, param: str, value: int
+) -> None:
+    client = create_client()
+    params = {param: value}
+    response = await client.get("/v1/posts/", params=params)
+    assert response.status_code == 200

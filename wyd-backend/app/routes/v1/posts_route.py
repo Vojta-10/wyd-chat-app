@@ -24,11 +24,6 @@ posts_router = APIRouter(tags=["posts"])
 
 
 # TODO(test): GET /v1/posts/ (feed)
-#   - logged in -> is_liked true only for posts /
-#   *this* user liked (not another user's likes)
-#   - posts by inactive authors are not in the feed
-#   - paging: page_size=N returns N items, next_cursor continues without gaps
-#     or duplicates, last page has has_more false
 #   - page_size 0 or 101 -> 422; malformed cursor -> 422
 @posts_router.get(
     "/",
@@ -44,8 +39,6 @@ async def get_feed_posts(
     return await get_format_feed(session, user, page_size, cursor)
 
 
-# TODO(test): GET /v1/posts/{post_id}
-#   - response has exactly the same shape as a feed item
 @posts_router.get(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
