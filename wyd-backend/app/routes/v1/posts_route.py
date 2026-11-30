@@ -23,8 +23,6 @@ from app.services.posts import (
 posts_router = APIRouter(tags=["posts"])
 
 
-# TODO(test): GET /v1/posts/ (feed)
-#   - page_size 0 or 101 -> 422; malformed cursor -> 422
 @posts_router.get(
     "/",
     status_code=status.HTTP_200_OK,
