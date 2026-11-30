@@ -1,6 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from httpx import AsyncClient
@@ -13,7 +13,7 @@ from app.schemas.post import PostPublic
 TEST_PASSWORD = "secret123123"
 
 type ClientFactory = Callable[[], AsyncClient]
-
+type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
 
 type PostType = tuple[PostPublic, UserResponse]
 

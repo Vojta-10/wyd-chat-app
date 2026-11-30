@@ -24,7 +24,6 @@ posts_router = APIRouter(tags=["posts"])
 
 
 # TODO(test): GET /v1/posts/ (feed)
-#   - logged out -> 200, every is_liked is false
 #   - logged in -> is_liked true only for posts /
 #   *this* user liked (not another user's likes)
 #   - posts by inactive authors are not in the feed
