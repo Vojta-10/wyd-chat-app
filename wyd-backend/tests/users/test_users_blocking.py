@@ -1,9 +1,13 @@
 from pytest import Subtests
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.user_block import UserBlock
-from tests.helpers import ClientFactory, LoginUser, PostFactory, get_like_count
+from tests.helpers import (
+    ClientFactory,
+    LoginUser,
+    PostFactory,
+    get_block_rows,
+    get_like_count,
+)
 
 
 async def test_users_block_not_logged_in(create_client: ClientFactory) -> None:
@@ -22,9 +26,7 @@ async def test_users_block_happy_path(
     a_blocks_b = await user_a.client.put(f"/v1/users/{user_b.username}/block")
     assert a_blocks_b.status_code == 204
 
-    block = (
-        await session.execute(select(UserBlock.blocker_id, UserBlock.blocked_id))
-    ).all()
+    block = await get_block_rows(session)
     assert len(block) == 1
     blocker_id, blocked_id = block[0]
     assert blocker_id == user_a.id
@@ -34,9 +36,7 @@ async def test_users_block_happy_path(
         second_block = await user_a.client.put(f"/v1/users/{user_b.username}/block")
         assert second_block.status_code == 204
 
-        block = (
-            await session.execute(select(UserBlock.blocker_id, UserBlock.blocked_id))
-        ).all()
+        block = await get_block_rows(session)
         assert len(block) == 1
         blocker_id, blocked_id = block[0]
         assert blocker_id == user_a.id
@@ -116,3 +116,78 @@ async def test_users_block_likes_deleted_both_direction(
             == like_count_c
             == get_post_c_b.json()["like_count"]
         )
+
+
+async def test_users_block_blocked_by_target(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+
+    user_a_blocks = await user_a.client.put(f"/v1/users/{user_b.username}/block")
+    assert user_a_blocks.status_code == 204
+
+    user_b_blocks = await user_b.client.put(f"/v1/users/{user_a.username}/block")
+    assert user_b_blocks.status_code == 204
+
+    block_rows = await get_block_rows(session)
+    assert len(block_rows) == 2
+    assert (user_a.id, user_b.id) in block_rows
+    assert (user_b.id, user_a.id) in block_rows
+
+
+async def test_users_unblock_only_removes_callers_row(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+
+    user_a_blocks = await user_a.client.put(f"/v1/users/{user_b.username}/block")
+    assert user_a_blocks.status_code == 204
+
+    user_b_blocks = await user_b.client.put(f"/v1/users/{user_a.username}/block")
+    assert user_b_blocks.status_code == 204
+
+    user_a_unblocks = await user_a.client.delete(f"/v1/users/{user_b.username}/block")
+    assert user_a_unblocks.status_code == 204
+
+    block_rows = await get_block_rows(session)
+
+    assert len(block_rows) == 1
+    assert block_rows[0] == (user_b.id, user_a.id)
+
+
+async def test_users_unblock_twice_someone_never_blocked(
+    login: LoginUser, subtests: Subtests
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+
+    user_a_blocks = await user_a.client.put(f"/v1/users/{user_b.username}/block")
+    assert user_a_blocks.status_code == 204
+
+    first_unblock = await user_a.client.delete(f"/v1/users/{user_b.username}/block")
+    assert first_unblock.status_code == 204
+
+    second_unblock = await user_a.client.delete(f"/v1/users/{user_b.username}/block")
+    assert second_unblock.status_code == 204
+
+    with subtests.test(msg="Unblock someone never blocked"):
+        user_c = await login(username="neverblocked", email="neverblocked@example.com")
+        never_blocked = await user_a.client.delete(f"/v1/users/{user_c.username}/block")
+        assert never_blocked.status_code == 204
+
+
+async def test_users_unblock_unknown_username(login: LoginUser) -> None:
+    user = await login(username="vojta123", email="vojta@example.com")
+
+    response = await user.client.delete("/v1/users/abcde/block")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "User not found"
+
+
+async def test_users_unblock_not_logged_in(create_client: ClientFactory) -> None:
+    client = create_client()
+
+    response = await client.delete("/v1/users/example_username/block")
+    assert response.status_code == 401

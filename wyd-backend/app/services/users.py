@@ -40,12 +40,6 @@ async def get_public_profile(
     return target_user
 
 
-# TODO(test): block / unblock (PUT and DELETE /v1/users/{username}/block)
-#   - blocked by target: A blocked B, then B blocks A -> 204 (no 404/409, the
-#     block isn't revealed), and both rows exist
-#   - unblock only removes the caller's own row: A blocked B, B blocked A,
-#     A unblocks -> B's row still there, they still can't see each other
-#   - unblock twice / unblock someone never blocked -> 204
 async def block_user_service(
     session: AsyncSession, user: User, target_username: str
 ) -> None:
