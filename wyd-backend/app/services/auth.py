@@ -24,7 +24,6 @@ from app.schemas.user import UserCreate, UserLogin
 
 
 # TODO(test): register
-#   - happy path: 201, body is only id + username (no email, no hash)
 #   - email taken, different case (Bob@x.io vs bob@x.io) -> 409
 #   - username taken, different case (Bob vs bob) -> 409
 #   - race: two concurrent registers, same username -> one 201, one 409 (no 500)
@@ -77,7 +76,7 @@ async def login_account(
 
 
 # TODO(test): access token -> user (security regression, all expect 401)
-#   - no cookie / expired / bad signature / wrong iss / wrong aud
+#   - expired / bad signature / wrong iss / wrong aud
 #   - missing a required claim (exp, iss, sub, iat, jti)
 #   - alg confusion: token signed with "none" or another algorithm
 #   - valid token for a user that no longer exists

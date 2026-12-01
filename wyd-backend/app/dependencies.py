@@ -40,7 +40,6 @@ async def get_current_user(
 
 
 # TODO(test): optional auth (each case -> 200 on the feed, never 401/403)
-#   - no cookie -> None
 #   - garbage / expired / bad-signature token -> None
 #   - valid token for a deleted user -> None
 #   - valid token for an inactive user -> None (treated as anonymous)

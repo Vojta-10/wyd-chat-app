@@ -61,7 +61,6 @@ async def get_user_by_username(
 # TODO(test): PATCH /me
 #   - not logged in -> 401
 #   - authz: only the token's user changes; other users' rows are untouched
-#   - mass assignment: email / is_active / id / hashed_password in body -> 422
 #   - {"username": null} -> 422; {} -> 200 and nothing changes
 #   - username taken by another user, different case -> 409 (not 500)
 #   - own username with different case (Bobby -> bobby) -> 200
@@ -79,6 +78,8 @@ async def update_me(
 # TODO(test): not logged in / invalid cookie → 401, nothing written
 # TODO(test): extra field (e.g. "username" or "user_id") → 422 (extra="forbid")
 # TODO(test): display_name null → 422; bio/pronouns null → ''; theme null → 'system'
+# TODO(test): visibility null → 422 and unchanged (fail closed, unlike theme);
+#   a value outside AllowedPostsVisibility → 422
 @users_router.patch(
     "/me/profile", status_code=status.HTTP_200_OK, response_model=UserProfileSelfBase
 )

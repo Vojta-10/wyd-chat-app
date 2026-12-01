@@ -37,9 +37,6 @@ async def get_users_profile_by_user_id(
     return result.scalar_one_or_none()
 
 
-# TODO(test): build the test DB with Alembic migrations, not metadata.create_all():
-#   create_all() doesn't create the users AFTER INSERT trigger, so every user
-#   would be profile-less and tests would exercise a different path than prod.
 # TODO(test): no profile row → one is inserted with display_name = username and
 #   server defaults (bio '', pronouns '', theme 'system') loaded on the result
 # TODO(test): race: the row already exists when we insert → UniqueViolationError

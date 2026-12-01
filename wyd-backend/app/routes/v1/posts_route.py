@@ -53,7 +53,6 @@ async def create_new_post(
     return await create_post_service(session, user.id, payload)
 
 
-# TODO(test): DELETE /v1/posts/{post_id} (security regression: IDOR)
 @posts_router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_post(
     session: SessionDep, post_id: UUID, user: GetCurrentUserDep
@@ -61,7 +60,7 @@ async def delete_post(
     await delete_post_service(session, post_id, user)
 
 
-# TODO(test): PATCH /v1/posts/{post_id} (security regression: IDOR, mass assignment)
+# TODO(test): PATCH /v1/posts/{post_id}
 #   - race: post deleted between the ownership check and the flush -> 404, not 500
 @posts_router.patch(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
