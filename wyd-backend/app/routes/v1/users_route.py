@@ -50,13 +50,6 @@ async def update_me(
     return await update_user_fields(session, user, excluded_payload)
 
 
-# TODO(test): happy path: PATCH {"bio": "hi"} → 200, only bio changed, response
-#   has no user_id; works when accent_color is NULL (fresh profile)
-# TODO(test): not logged in / invalid cookie → 401, nothing written
-# TODO(test): extra field (e.g. "username" or "user_id") → 422 (extra="forbid")
-# TODO(test): display_name null → 422; bio/pronouns null → ''; theme null → 'system'
-# TODO(test): visibility null → 422 and unchanged (fail closed, unlike theme);
-#   a value outside AllowedPostsVisibility → 422
 @users_router.patch(
     "/me/profile", status_code=status.HTTP_200_OK, response_model=UserProfileSelfBase
 )
