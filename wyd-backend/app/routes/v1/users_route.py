@@ -31,16 +31,6 @@ async def get_me(current_user: GetCurrentUserDep) -> User:
     return current_user
 
 
-# TODO(test): GET /{username}
-#   - happy path: body is exactly {id, username, created_at, user_profile}
-#     (no email, is_active); user_profile has no theme
-#   - profile row missing -> 200 with user_profile: null, and NO row is created
-#   - case-insensitive: GET /users/BOB finds "bob"
-#   - unknown username -> 404
-#   - inactive user -> 404 with a body identical to the unknown case
-#   - GET /users/me still hits the /me route, not this one
-#   - validation: 4 or 65 chars, or a space -> 422 before any DB query
-#   - M2: blocked users (either direction) -> 404
 @users_router.get(
     "/{username}", status_code=status.HTTP_200_OK, response_model=UserPublic
 )
