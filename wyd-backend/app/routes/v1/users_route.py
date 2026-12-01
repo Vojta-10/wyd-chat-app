@@ -42,13 +42,6 @@ async def get_user_by_username(
     return await get_public_profile(session, username, user)
 
 
-# TODO(test): PATCH /me
-#   - not logged in -> 401
-#   - authz: only the token's user changes; other users' rows are untouched
-#   - {"username": null} -> 422; {} -> 200 and nothing changes
-#   - username taken by another user, different case -> 409 (not 500)
-#   - own username with different case (Bobby -> bobby) -> 200
-#   - updated_at moves forward after a real change
 @users_router.patch("/me", status_code=status.HTTP_200_OK, response_model=UserSelf)
 async def update_me(
     session: SessionDep, user: GetCurrentUserDep, payload: UserPatch
