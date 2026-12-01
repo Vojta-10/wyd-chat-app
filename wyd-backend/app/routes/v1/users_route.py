@@ -26,12 +26,6 @@ from app.services.users import (
 users_router = APIRouter(tags=["users"])
 
 
-# TODO(test): GET /me
-#   - not logged in -> 401
-#   - response never contains hashed_password
-#   - nested user_profile includes theme
-#   - profile row missing -> 200 with user_profile: null, and NO row is created
-#     (GET never self-heals)
 @users_router.get("/me", response_model=UserSelf)
 async def get_me(current_user: GetCurrentUserDep) -> User:
     return current_user
