@@ -40,17 +40,9 @@ async def get_public_profile(
     return target_user
 
 
-# TODO(test): block / unblock (PUT and DELETE /v1/users/block/{username})
-#   - not logged in -> 401
-#   - happy path: A blocks B -> 204, one row (blocker=A, blocked=B)
-#   - idempotent: A blocks B twice -> 204 both times, still one row
-#   - self-block, different case (alice blocks ALICE) -> 400, never a 500
-#   - unknown username -> 404
+# TODO(test): block / unblock (PUT and DELETE /v1/users/{username}/block)
 #   - blocked by target: A blocked B, then B blocks A -> 204 (no 404/409, the
 #     block isn't revealed), and both rows exist
-#   - likes: A's likes on B's posts and B's likes on A's posts are deleted,
-#     like_count on those posts drops by the same amount
-#   - likes: both A's and B's likes on a third user C's post survive
 #   - unblock only removes the caller's own row: A blocked B, B blocked A,
 #     A unblocks -> B's row still there, they still can't see each other
 #   - unblock twice / unblock someone never blocked -> 204
