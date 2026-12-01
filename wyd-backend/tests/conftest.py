@@ -15,10 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import get_settings
 from app.dependencies import get_db_session
+from app.schemas.post import PostPublic
 from tests.helpers import (
     TEST_PASSWORD,
     ClientFactory,
     LoginUser,
+    PostFactory,
     UserResponse,
 )
 
@@ -123,3 +125,20 @@ async def client_factory_fixture(
 
     for client in clients:
         await client.aclose()
+
+
+@pytest.fixture(name="create_post")
+async def create_post_factory() -> PostFactory:
+    post_count = 0
+
+    async def _create_post(user: UserResponse) -> PostPublic:
+        nonlocal post_count
+        created_post = await user.client.post(
+            "/v1/posts/", json={"description": f"Example post {post_count}"}
+        )
+        post_count += 1
+        assert created_post.status_code == 201
+        post = created_post.json()
+        return PostPublic.model_validate(post)
+
+    return _create_post
