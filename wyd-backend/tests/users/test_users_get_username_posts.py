@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from httpx import AsyncClient
 from pytest import Subtests, mark
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -135,3 +136,116 @@ async def test_users_get_username_posts_page_size_valid_edges(
         f"/v1/users/{user.username}/posts", params={"page_size": page_size}
     )
     assert response.status_code == 200
+
+
+@mark.parametrize("block_direction", ["a_b", "b_a"])
+async def test_users_get_username_posts_blocked_either_direction(
+    login: LoginUser, create_post: PostFactory, block_direction: str
+) -> None:
+    owner = await login(username="owner", email="owner@example.com")
+    await create_post(owner)
+    second_user = await login(username="vojta123", email="vojta123@example.com")
+
+    if block_direction == "a_b":
+        block = await owner.client.put(f"/v1/users/{second_user.username}/block")
+        assert block.status_code == 204
+    else:
+        block = await second_user.client.put(f"/v1/users/{owner.username}/block")
+        assert block.status_code == 204
+
+    blocked_response = await second_user.client.get(f"/v1/users/{owner.username}/posts")
+    assert blocked_response.status_code == 404
+
+    unknown_response = await second_user.client.get("/v1/users/abcde/posts")
+    assert unknown_response.status_code == 404
+    assert unknown_response.json()["detail"] == "User not found"
+
+    assert blocked_response.json() == unknown_response.json()
+
+
+@mark.parametrize(
+    "caller, visibility_rule, should_see",
+    [
+        ("anonymous", "everybody", True),
+        ("anonymous", "logged-in", False),
+        ("anonymous", "nobody", False),
+        ("logged-user", "everybody", True),
+        ("logged-user", "logged-in", True),
+        ("logged-user", "nobody", False),
+        ("owner", "everybody", True),
+        ("owner", "logged-in", True),
+        ("owner", "nobody", True),
+    ],
+)
+async def test_users_get_username_posts_visibility_per_viewer(
+    login: LoginUser,
+    create_post: PostFactory,
+    create_client: ClientFactory,
+    caller: str,
+    visibility_rule: str,
+    should_see: bool,
+) -> None:
+    owner = await login(username="owner", email="owner@example.com")
+    logged = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    created_post = await create_post(owner)
+    callers: dict[str, AsyncClient] = {
+        "anonymous": client,
+        "logged-user": logged.client,
+        "owner": owner.client,
+    }
+
+    set_visibility = await owner.client.patch(
+        "/v1/users/me/profile", json={"visibility": visibility_rule}
+    )
+    assert set_visibility.status_code == 200
+
+    response = await callers[caller].get(f"/v1/users/{owner.username}/posts")
+    assert response.status_code == 200
+
+    if should_see:
+        assert [p["id"] for p in response.json()["posts"]] == [str(created_post.id)]
+
+    else:
+        assert response.json()["posts"] == []
+
+
+@mark.parametrize(
+    "number_of_posts, page_size, page_expectations",
+    [(9, 2, [2, 2, 2, 2, 1]), (11, 5, [5, 5, 1]), (23, 10, [10, 10, 3])],
+)
+async def test_users_get_username_posts_paging_only_this_users_posts(
+    login: LoginUser,
+    create_post: PostFactory,
+    page_size: int,
+    page_expectations: list[int],
+    number_of_posts: int,
+) -> None:
+    owner = await login(username="vojta123", email="vojta123@example.com")
+    stranger = await login(username="stranger", email="stranger@example.com")
+
+    should_see_posts: list[UUID] = []
+    for _ in range(number_of_posts):
+        owner_post = await create_post(owner)
+        await create_post(stranger)
+        should_see_posts.append(owner_post.id)
+
+    should_see_posts.reverse()
+
+    next_cursor = None
+    post_feed_seen: list[UUID] = []
+    params = {"page_size": page_size}
+
+    for current_page in range(len(page_expectations)):
+        feed = await owner.client.get(
+            f"/v1/users/{owner.username}/posts", params=params
+        )
+        assert feed.status_code == 200
+        params["cursor"] = feed.json()["next_cursor"]
+        assert len(feed.json()["posts"]) == page_expectations[current_page]
+        next_cursor = feed.json()["next_cursor"]
+        for post in feed.json()["posts"]:
+            post_feed_seen.append(UUID(post["id"]))
+
+    assert post_feed_seen == should_see_posts
+    assert next_cursor is None

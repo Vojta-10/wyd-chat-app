@@ -37,8 +37,6 @@ async def get_users_profile_by_user_id(
     return result.scalar_one_or_none()
 
 
-# TODO(test): no profile row → one is inserted with display_name = username and
-#   server defaults (bio '', pronouns '', theme 'system') loaded on the result
 # TODO(test): race: the row already exists when we insert → UniqueViolationError
 #   is swallowed, the existing row is returned, and the outer transaction is
 #   still usable afterwards (the savepoint rolled back, not the whole request)

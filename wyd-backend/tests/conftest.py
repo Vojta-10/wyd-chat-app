@@ -45,7 +45,6 @@ def pytest_configure(config: pytest.Config) -> None:
 async def session_fixture() -> AsyncGenerator[AsyncSession]:
     engine = create_async_engine(
         get_settings().DATABASE_URL_POOLING.get_secret_value(),
-        echo=True,
     )
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
 

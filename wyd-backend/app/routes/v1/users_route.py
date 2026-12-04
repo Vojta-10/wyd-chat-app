@@ -60,14 +60,6 @@ async def update_me_profile(
     return await update_user_profile(session, user, excluded_payload)
 
 
-# TODO(test): GET /{username}/posts
-#   - unknown username -> 404; inactive user -> 404 (same body: no existence leak)
-#   - user with 0 posts -> 200, posts [], next_cursor null
-#   - different case ("Vojta_Test" vs "vojta_test") -> same result
-#   - only this user's posts, newest first; paging with page_size=2 has no gaps
-#     or duplicates and ends with next_cursor null
-#   - logged out -> every is_liked false; logged in -> is_liked matches own likes
-#   - malformed username ("ab", "a b") -> 422
 @users_router.get(
     "/{username}/posts",
     status_code=status.HTTP_200_OK,
