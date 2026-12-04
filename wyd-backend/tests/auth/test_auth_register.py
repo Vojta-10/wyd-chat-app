@@ -39,7 +39,6 @@ async def test_auth_register_taken_different_case_409(
 ) -> None:
     await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
-
     response = await client.post(
         "/v1/auth/register",
         json={"username": username, "email": email, "password": TEST_PASSWORD},

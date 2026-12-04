@@ -25,18 +25,31 @@ from tests.helpers import (
 )
 
 
+def _is_test_database(url: str) -> bool:
+    parsed = make_url(url)
+    return parsed.host in ("localhost", "127.0.0.1") and parsed.database == "db_testing"
+
+
 def pytest_configure(config: pytest.Config) -> None:
     db_url = dotenv.get_key(f"{Path(__file__).parents[1]}/.env", "TEST_DATABASE_URL")
     if db_url is None:
         pytest.exit("Database url is none")
-    real_url = make_url(db_url)
-    if (
-        real_url.host != "localhost" and real_url.host != "127.0.0.1"
-    ) or real_url.database != "db_testing":
+    if not _is_test_database(db_url):
         pytest.exit("Database url doesn't match expected database url")
     os.environ["DATABASE_URL_POOLING"] = db_url
     os.environ["DATABASE_URL_NO_POOLING"] = db_url
     os.environ["TLS"] = "false"
+    # get_settings is lru_cached and may already have run during imports (before
+    # the env vars above existed). Drop that result, then guard the settings the
+    # app and Alembic will really use, not just the value we meant to set.
+    get_settings.cache_clear()
+    settings = get_settings()
+    for name, url in (
+        ("DATABASE_URL_POOLING", settings.DATABASE_URL_POOLING),
+        ("DATABASE_URL_NO_POOLING", settings.DATABASE_URL_NO_POOLING),
+    ):
+        if not _is_test_database(url.get_secret_value()):
+            pytest.exit(f"Effective {name} is not the local test database")
     alembic_cfg = Config(f"{Path(__file__).parents[1]}/alembic.ini")
     upgrade(alembic_cfg, "heads")
 
