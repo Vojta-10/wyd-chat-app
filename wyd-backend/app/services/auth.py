@@ -41,10 +41,8 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
 
 # TODO(test): login
 #   - happy path: 200 + cookie with Secure, HttpOnly, SameSite=Strict, Path=/
-#   - email lookup is case-insensitive (register bob@x.io, log in as BOB@x.io)
 #   - enumeration: unknown email and wrong password -> identical 401 body
 #   - enumeration timing: unknown-email path still runs a hash
-#   - inactive + correct password -> 403; inactive + wrong password -> 401
 #   - rehash: a hash made with old Argon2 params is upgraded after login
 async def login_account(
     session: AsyncSession,

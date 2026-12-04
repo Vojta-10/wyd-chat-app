@@ -1,0 +1,71 @@
+from pytest import mark
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.constants import ACCESS_COOKIE_NAME
+from app.models.user import User
+from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
+
+
+async def test_auth_login_happy_path(login: LoginUser) -> None:
+    user = await login(
+        username="ahojda123", password="secret123123", email="vojta@example.com"
+    )
+    assert user.username == "ahojda123"
+    assert user.client.cookies.get(ACCESS_COOKIE_NAME)
+
+
+@mark.parametrize(
+    "registered_email, login_email",
+    [
+        # upper case in the login only: lower() on the input side is needed
+        ("vojta123@example.com", "VOJTA123@EXAMPLE.COM"),
+        # upper case in the stored email only: lower() on the column is needed
+        ("Vojta123@Example.com", "vojta123@example.com"),
+    ],
+)
+async def test_auth_login_email_case_insensitive(
+    login: LoginUser,
+    create_client: ClientFactory,
+    registered_email: str,
+    login_email: str,
+) -> None:
+    user = await login(username="vojta123", email=registered_email)
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login", json={"email": login_email, "password": TEST_PASSWORD}
+    )
+    assert response.status_code == 200
+    assert response.json()["id"] == str(user.id)
+    assert client.cookies.get(ACCESS_COOKIE_NAME)
+
+
+@mark.parametrize(
+    "password, status_code, detail",
+    [
+        (TEST_PASSWORD, 403, "Account is inactive"),
+        # without the right password nobody learns the account is inactive
+        ("wrong-password-123", 401, "Invalid credentials"),
+    ],
+)
+async def test_auth_login_inactive_user(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    password: str,
+    status_code: int,
+    detail: str,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    await session.execute(
+        update(User).where(User.id == user.id).values(is_active=False)
+    )
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login", json={"email": "vojta123@example.com", "password": password}
+    )
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+    assert client.cookies.get(ACCESS_COOKIE_NAME) is None

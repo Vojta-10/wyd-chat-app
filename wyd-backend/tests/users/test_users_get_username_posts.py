@@ -223,7 +223,6 @@ async def test_users_get_username_posts_paging_only_this_users_posts(
 ) -> None:
     owner = await login(username="vojta123", email="vojta123@example.com")
     stranger = await login(username="stranger", email="stranger@example.com")
-
     should_see_posts: list[UUID] = []
     for _ in range(number_of_posts):
         owner_post = await create_post(owner)
