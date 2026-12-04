@@ -1,11 +1,13 @@
 from http.cookies import SimpleCookie
 
+from argon2 import PasswordHasher
 from pytest import MonkeyPatch, mark
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.constants import ACCESS_COOKIE_NAME, DUMMY_HASH_PASSWORD
+from app.core.security import ph
 from app.models.user import User
 from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
 
@@ -127,3 +129,33 @@ async def test_auth_login_enumeration_unknown_email_wrong_password_same_response
     assert wrong_password.status_code == 401
 
     assert unknown_email.json() == wrong_password.json()
+
+
+async def test_auth_login_rehashing(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    outdated_ph = PasswordHasher(time_cost=2, memory_cost=1024, parallelism=1)
+    outdated_hash = outdated_ph.hash(password=TEST_PASSWORD)
+    assert ph.check_needs_rehash(outdated_hash) is True
+    await session.execute(
+        update(User).where(User.id == user.id).values(hashed_password=outdated_hash)
+    )
+    attempt_login = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert attempt_login.status_code == 200
+    new_hash = await session.scalar(
+        select(User.hashed_password).where(User.id == user.id)
+    )
+    assert new_hash is not None
+    assert new_hash != outdated_hash
+    assert ph.check_needs_rehash(new_hash) is False
+
+    second_login = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert second_login.status_code == 200

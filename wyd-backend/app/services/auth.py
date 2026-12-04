@@ -40,8 +40,6 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
     )
 
 
-# TODO(test): login
-#   - rehash: a hash made with old Argon2 params is upgraded after login
 async def login_account(
     session: AsyncSession,
     payload: UserLogin,
