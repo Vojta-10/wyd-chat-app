@@ -1,11 +1,11 @@
 from http.cookies import SimpleCookie
 
-from pytest import mark
+from pytest import MonkeyPatch, mark
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.constants import ACCESS_COOKIE_NAME
+from app.core.constants import ACCESS_COOKIE_NAME, DUMMY_HASH_PASSWORD
 from app.models.user import User
 from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
 
@@ -100,3 +100,30 @@ async def test_auth_login_cookie_flags(
     assert access_cookie["max-age"] == str(
         get_settings().JWT_ACCESS_TOKEN_LIFETIME * 60
     )
+
+
+async def test_auth_login_enumeration_unknown_email_wrong_password_same_response(
+    create_client: ClientFactory, login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    called_with = []
+
+    async def spy(plain_password: str) -> None:
+        called_with.append(plain_password)
+
+    monkeypatch.setattr("app.services.auth.hash_password", spy)
+    unknown_email = await client.post(
+        "/v1/auth/login", json={"email": "abcde@example.com", "password": TEST_PASSWORD}
+    )
+    assert unknown_email.status_code == 401
+    assert len(called_with) == 1
+    assert called_with[0] == DUMMY_HASH_PASSWORD
+
+    wrong_password = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": "wrong-password"},
+    )
+    assert wrong_password.status_code == 401
+
+    assert unknown_email.json() == wrong_password.json()

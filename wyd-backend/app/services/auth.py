@@ -1,6 +1,7 @@
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import DUMMY_HASH_PASSWORD
 from app.core.exceptions import (
     InactiveAccount,
     InvalidCredentials,
@@ -40,8 +41,6 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
 
 
 # TODO(test): login
-#   - enumeration: unknown email and wrong password -> identical 401 body
-#   - enumeration timing: unknown-email path still runs a hash
 #   - rehash: a hash made with old Argon2 params is upgraded after login
 async def login_account(
     session: AsyncSession,
@@ -52,7 +51,7 @@ async def login_account(
     user = await get_user_by_email(session, payload.email)
 
     if user is None:
-        await hash_password("dummy-password-hash")
+        await hash_password(DUMMY_HASH_PASSWORD)
         raise InvalidCredentials()
 
     if not await verify_password(
