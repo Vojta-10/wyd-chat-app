@@ -1,4 +1,8 @@
-from tests.helpers import ClientFactory
+from typing import Any
+
+from pytest import mark
+
+from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
 
 
 async def test_auth_register_happy_path(create_client: ClientFactory) -> None:
@@ -15,3 +19,97 @@ async def test_auth_register_happy_path(create_client: ClientFactory) -> None:
     data = created_user.json()
     assert data.keys() == {"id", "created_at", "username"}
     assert data["username"] == "Vojtaskos123"
+
+
+@mark.parametrize(
+    "username, email, detail",
+    [
+        # same email, other case; the username is new, so only the email can clash
+        ("vojta321", "VOJTA123@Example.com", "Email already registered"),
+        # same username, other case; the email is new, so only the username can clash
+        ("VOJTA123", "vojta321@example.com", "Username already in use"),
+    ],
+)
+async def test_auth_register_taken_different_case_409(
+    login: LoginUser,
+    create_client: ClientFactory,
+    username: str,
+    email: str,
+    detail: str,
+) -> None:
+    await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/register",
+        json={"username": username, "email": email, "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": detail}
+
+
+@mark.parametrize(
+    "field, value, error_type",
+    [
+        # SecretStr isn't a plain str schema: generic too_short / too_long
+        ("password", "a" * 11, "too_short"),
+        ("password", "a" * 129, "too_long"),
+        ("username", "vojta 123", "string_pattern_mismatch"),
+        ("username", "vojta@123", "string_pattern_mismatch"),
+    ],
+)
+async def test_auth_register_validation_422(
+    create_client: ClientFactory, field: str, value: str, error_type: str
+) -> None:
+    client = create_client()
+    payload = {
+        "username": "vojta123",
+        "email": "vojta123@example.com",
+        "password": TEST_PASSWORD,
+    }
+    payload[field] = value
+
+    response = await client.post("/v1/auth/register", json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == error_type
+    assert response.json()["detail"][0]["loc"] == ["body", field]
+
+
+@mark.parametrize("password", ["a" * 12, "a" * 128])
+async def test_auth_register_password_length_valid_edges(
+    create_client: ClientFactory, password: str
+) -> None:
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/register",
+        json={
+            "username": "vojta123",
+            "email": "vojta123@example.com",
+            "password": password,
+        },
+    )
+    assert response.status_code == 201
+
+
+@mark.parametrize(
+    "extra_field, value",
+    [("is_active", False), ("id", "00000000-0000-0000-0000-000000000000")],
+)
+async def test_auth_register_extra_field_rejected_422(
+    create_client: ClientFactory, extra_field: str, value: Any
+) -> None:
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/register",
+        json={
+            "username": "vojta123",
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+            extra_field: value,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "extra_forbidden"
+    assert response.json()["detail"][0]["loc"] == ["body", extra_field]

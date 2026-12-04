@@ -24,12 +24,6 @@ from app.repositories.user import (
 from app.schemas.user import UserCreate, UserLogin
 
 
-# TODO(test): register
-#   - email taken, different case (Bob@x.io vs bob@x.io) -> 409
-#   - username taken, different case (Bob vs bob) -> 409
-#   - race: two concurrent registers, same username -> one 201, one 409 (no 500)
-#   - validation: password 11 or 129 chars -> 422; bad username chars -> 422
-#   - mass assignment: extra field (is_active, id) -> 422
 async def register_account(session: AsyncSession, payload: UserCreate) -> User:
     hashed_password: str = await hash_password(payload.password.get_secret_value())
     return await create_user(
