@@ -1,7 +1,10 @@
+from http.cookies import SimpleCookie
+
 from pytest import mark
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.constants import ACCESS_COOKIE_NAME
 from app.models.user import User
 from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
@@ -69,3 +72,31 @@ async def test_auth_login_inactive_user(
     assert response.status_code == status_code
     assert response.json() == {"detail": detail}
     assert client.cookies.get(ACCESS_COOKIE_NAME) is None
+
+
+async def test_auth_login_cookie_flags(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+    await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+
+    assert ACCESS_COOKIE_NAME in cookie
+    access_cookie = cookie[ACCESS_COOKIE_NAME]
+    assert access_cookie["samesite"] == "strict"
+    assert access_cookie["secure"] is True
+    assert access_cookie["httponly"] is True
+    assert access_cookie["path"] == "/"
+    assert access_cookie["domain"] == ""
+    assert access_cookie["max-age"] == str(
+        get_settings().JWT_ACCESS_TOKEN_LIFETIME * 60
+    )

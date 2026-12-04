@@ -40,7 +40,6 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
 
 
 # TODO(test): login
-#   - happy path: 200 + cookie with Secure, HttpOnly, SameSite=Strict, Path=/
 #   - enumeration: unknown email and wrong password -> identical 401 body
 #   - enumeration timing: unknown-email path still runs a hash
 #   - rehash: a hash made with old Argon2 params is upgraded after login
