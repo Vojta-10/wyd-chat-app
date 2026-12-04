@@ -1,6 +1,6 @@
 # wyd-backend
 
-FastAPI backend for WYD. The project-wide rules in `../CLAUDE.md` apply here too: **Claude teaches and reviews, it does not build**, and the user does all git operations.
+FastAPI backend for WYD. The project-wide rules in `../CLAUDE.md` apply here too: **Claude teaches and reviews, and writes only the repetitive part of an agreed split** (the user writes anything that teaches something new), and the user does all git operations.
 
 ## Commands
 
