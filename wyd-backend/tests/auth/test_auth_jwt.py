@@ -1,7 +1,20 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from httpx import AsyncClient
+from pytest import mark, param
+from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import ACCESS_COOKIE_NAME
-from tests.helpers import ClientFactory, LoginUser, create_access_token_test_tool
+from app.models.user import User
+from tests.helpers import (
+    ClientFactory,
+    LoginUser,
+    UserResponse,
+    create_access_token_test_tool,
+)
 
 
 async def test_auth_jwt_happy_path(
@@ -64,3 +77,157 @@ async def test_auth_jwt_alg_none(
     response = await client.get("/v1/users/me")
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid token"
+
+
+# Each row turns a real, existing user id into a token with exactly one defect,
+# so the defect is the only possible reason for a rejection.
+type TokenFactory = Callable[[str], str]
+
+
+def _forge(**overrides: Any) -> TokenFactory:
+    def _make(user_id: str) -> str:
+        return create_access_token_test_tool(**{"user_id": user_id, **overrides})
+
+    return _make
+
+
+TOKEN_DEFECTS = [
+    param(lambda _: "not-a-jwt", id="garbage"),
+    param(_forge(jwt_secret="random-wrong-signature123321123321"), id="bad-signature"),
+    # a lambda, so now() runs per test, not once at import
+    param(
+        lambda user_id: create_access_token_test_tool(
+            user_id=user_id,
+            iat=datetime.now(UTC) - timedelta(minutes=20),
+            exp=datetime.now(UTC) - timedelta(minutes=10),
+        ),
+        id="expired",
+    ),
+    param(_forge(jwt_encoding_algorithm="none"), id="alg-none"),
+    # PyJWT warns that our 43-byte secret is short for SHA512; irrelevant here,
+    # the server must reject HS512 whatever the key
+    param(
+        _forge(jwt_encoding_algorithm="HS512"),
+        id="alg-hs512",
+        marks=mark.filterwarnings("ignore::jwt.warnings.InsecureKeyLengthWarning"),
+    ),
+    param(_forge(iss="evil api"), id="wrong-iss"),
+    param(_forge(aud="refresh_token"), id="wrong-aud"),
+    *[
+        param(_forge(claims_to_delete=[claim]), id=f"missing-{claim}")
+        for claim in ("exp", "iat", "iss", "aud", "sub", "jti")
+    ],
+    param(
+        lambda _: create_access_token_test_tool(user_id="not-a-uuid"), id="sub-not-uuid"
+    ),
+]
+
+
+@mark.parametrize("make_token", TOKEN_DEFECTS)
+async def test_auth_jwt_defective_token_401(
+    login: LoginUser, create_client: ClientFactory, make_token: TokenFactory
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(user.id)))
+
+    response = await client.get("/v1/users/me")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
+
+
+async def test_auth_jwt_deleted_user_401(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    client.cookies.set(
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+    )
+    await session.execute(delete(User).where(User.id == user.id))
+
+    response = await client.get("/v1/users/me")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
+
+
+async def test_auth_jwt_inactive_user_403(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    client.cookies.set(
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+    )
+    await session.execute(
+        update(User).where(User.id == user.id).values(is_active=False)
+    )
+
+    response = await client.get("/v1/users/me")
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Account is inactive"}
+
+
+async def _feed_setup(login: LoginUser) -> UserResponse:
+    """A viewer, plus a post only logged-in users may see.
+
+    If a bad token were accepted, the viewer would see that post; an anonymous
+    request doesn't. So comparing with the anonymous feed catches it.
+    """
+    viewer = await login(username="viewer1", email="viewer1@example.com")
+    author = await login(username="author1", email="author1@example.com")
+    restricted = await author.client.patch(
+        "/v1/users/me/profile", json={"visibility": "logged-in"}
+    )
+    assert restricted.status_code == 200
+    created = await author.client.post("/v1/posts/", json={"description": "hi"})
+    assert created.status_code == 201
+
+    logged_in_feed = await viewer.client.get("/v1/posts/")
+    assert [p["id"] for p in logged_in_feed.json()["posts"]] == [created.json()["id"]]
+    return viewer
+
+
+async def _anonymous_feed(client: AsyncClient) -> Any:
+    response = await client.get("/v1/posts/")
+    assert response.status_code == 200
+    return response.json()
+
+
+@mark.parametrize("make_token", TOKEN_DEFECTS)
+async def test_auth_optional_defective_token_is_anonymous(
+    login: LoginUser, create_client: ClientFactory, make_token: TokenFactory
+) -> None:
+    viewer = await _feed_setup(login)
+    client = create_client()
+    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(viewer.id)))
+
+    response = await client.get("/v1/posts/")
+    assert response.status_code == 200
+    assert response.json() == await _anonymous_feed(create_client())
+    assert response.json()["posts"] == []
+
+
+@mark.parametrize("viewer_state", ["deleted", "inactive"])
+async def test_auth_optional_valid_token_unusable_user_is_anonymous(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    viewer_state: str,
+) -> None:
+    viewer = await _feed_setup(login)
+    client = create_client()
+    client.cookies.set(
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(viewer.id))
+    )
+    if viewer_state == "deleted":
+        await session.execute(delete(User).where(User.id == viewer.id))
+    else:
+        await session.execute(
+            update(User).where(User.id == viewer.id).values(is_active=False)
+        )
+
+    response = await client.get("/v1/posts/")
+    assert response.status_code == 200
+    assert response.json() == await _anonymous_feed(create_client())
+    assert response.json()["posts"] == []

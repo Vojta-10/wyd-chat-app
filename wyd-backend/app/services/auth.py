@@ -63,13 +63,6 @@ async def login_account(
     return user, token
 
 
-# TODO(test): access token -> user (security regression, all expect 401)
-#   - expired / bad signature / wrong iss / wrong aud
-#   - missing a required claim (exp, iss, sub, iat, jti)
-#   - alg confusion: token signed with "none" or another algorithm
-#   - valid token for a user that no longer exists
-#   - valid signature but sub is not a valid UUID
-#   - and: valid token for an inactive user -> 403
 async def get_user_from_access_token(
     session: AsyncSession, token: str, jwt_secret: SecretStr
 ) -> User:
