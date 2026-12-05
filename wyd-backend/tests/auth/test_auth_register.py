@@ -1,6 +1,9 @@
+from collections.abc import Sequence
 from typing import Any
 
-from pytest import mark
+from pytest import MonkeyPatch, mark, raises
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
 
@@ -112,3 +115,31 @@ async def test_auth_register_extra_field_rejected_422(
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "extra_forbidden"
     assert response.json()["detail"][0]["loc"] == ["body", extra_field]
+
+
+async def test_auth_register_re_raise_on_unfamiliar_constraint_name(
+    create_client: ClientFactory,
+    monkeypatch: MonkeyPatch,
+    session: AsyncSession,
+) -> None:
+    client = create_client()
+
+    async def raise_error(objects: Sequence[Any] | None = None) -> None:
+        class FakeAsyncpgError(Exception):
+            def __init__(self, constraint_name: str) -> None:
+                self.constraint_name = constraint_name
+
+        orig = Exception("driver error")
+        orig.__cause__ = FakeAsyncpgError("ix_random_constraint")
+        raise IntegrityError("INSERT ...", {}, orig)
+
+    monkeypatch.setattr(session, "flush", raise_error)
+    with raises(IntegrityError):
+        await client.post(
+            "/v1/auth/register",
+            json={
+                "username": "vojta321",
+                "email": "vojta321@example.com",
+                "password": "secret_password",
+            },
+        )
