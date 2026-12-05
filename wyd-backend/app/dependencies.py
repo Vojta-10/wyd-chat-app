@@ -39,8 +39,6 @@ async def get_current_user(
     return user
 
 
-# TODO(test): optional auth
-#   - DB error during the lookup -> propagates as 500, NOT None (fail closed)
 async def get_current_user_optional(
     session: SessionDep,
     settings: GetSettingsDep,
