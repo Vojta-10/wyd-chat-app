@@ -37,8 +37,6 @@ async def get_users_profile_by_user_id(
     return result.scalar_one_or_none()
 
 
-# TODO(test): user deleted before the insert → FK violation is re-raised
-#   unchanged (not swallowed), request fails with a 500
 async def insert_profile_if_missing(
     session: AsyncSession, user_id: UUID, username: str
 ) -> UserProfile:
