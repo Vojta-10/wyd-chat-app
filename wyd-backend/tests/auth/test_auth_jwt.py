@@ -3,13 +3,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from httpx import AsyncClient
+from jwt import decode
 from pytest import mark, param
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import ACCESS_COOKIE_NAME
+from app.core.config import get_settings
+from app.core.constants import ACCESS_COOKIE_NAME, ACCESS_TOKEN_AUDIENCE, ISSUER
+from app.core.security import JWT_ENCODING_ALGORITHM
 from app.models.user import User
 from tests.helpers import (
+    TEST_PASSWORD,
     ClientFactory,
     LoginUser,
     UserResponse,
@@ -263,3 +267,39 @@ async def test_auth_jwt_inactive_user_403_on_write_routes(
     response = await client.request(method, path, json=body)
     assert response.status_code == 403
     assert response.json() == {"detail": "Account is inactive"}
+
+
+async def test_auth_jwt_lifetime_jti_uniqueness(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+
+    def _forge(jwt_token: str) -> dict[str, Any]:
+        return decode(
+            jwt=jwt_token,
+            key=settings.JWT_SECRET.get_secret_value(),
+            options={
+                "require": ["exp", "iss", "sub", "iat", "jti"],
+            },
+            issuer=ISSUER,
+            audience=ACCESS_TOKEN_AUDIENCE,
+            algorithms=[JWT_ENCODING_ALGORITHM],
+        )
+
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    token = user.client.cookies.get(ACCESS_COOKIE_NAME)
+    assert token is not None
+    settings = get_settings()
+    body = _forge(token)
+    assert (body["exp"] - body["iat"]) == settings.JWT_ACCESS_TOKEN_LIFETIME * 60
+    assert body["sub"] == str(user.id)
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+    token2 = response.cookies.get(ACCESS_COOKIE_NAME)
+    assert token2 is not None
+    body2 = _forge(token2)
+    assert body["jti"] != body2["jti"]
