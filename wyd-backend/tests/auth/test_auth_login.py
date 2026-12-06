@@ -159,3 +159,64 @@ async def test_auth_login_rehashing(
         json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
     )
     assert second_login.status_code == 200
+
+
+async def test_auth_login_response_shape_no_email_or_hash(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data.keys() == {"id", "created_at", "username", "user_profile"}
+    assert data["id"] == str(user.id)
+    assert data["user_profile"].keys() == {
+        "display_name",
+        "bio",
+        "accent_color",
+        "pronouns",
+    }
+
+
+@mark.parametrize(
+    "field, value, error_type",
+    [
+        # the max length bounds the Argon2 work an anonymous caller can trigger
+        ("password", "a" * 129, "too_long"),
+        ("email", "not-an-email", "value_error"),
+    ],
+)
+async def test_auth_login_validation_422(
+    create_client: ClientFactory, field: str, value: str, error_type: str
+) -> None:
+    client = create_client()
+    payload = {"email": "vojta123@example.com", "password": TEST_PASSWORD}
+    payload[field] = value
+
+    response = await client.post("/v1/auth/login", json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == error_type
+    assert response.json()["detail"][0]["loc"] == ["body", field]
+
+
+async def test_auth_login_extra_field_rejected_422(
+    create_client: ClientFactory,
+) -> None:
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+            "is_active": True,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "extra_forbidden"
+    assert response.json()["detail"][0]["loc"] == ["body", "is_active"]

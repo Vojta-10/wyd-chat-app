@@ -58,6 +58,15 @@ async def test_auth_register_taken_different_case_409(
         ("password", "a" * 129, "too_long"),
         ("username", "vojta 123", "string_pattern_mismatch"),
         ("username", "vojta@123", "string_pattern_mismatch"),
+        ("username", "abcd", "string_too_short"),
+        ("username", "a" * 65, "string_too_long"),
+        ("email", "not-an-email", "value_error"),
+        # 256 chars: email-validator rejects it before max_length=254 can
+        (
+            "email",
+            "a" * 64 + "@" + "b" * 63 + "." + "c" * 63 + "." + "d" * 63,
+            "value_error",
+        ),
     ],
 )
 async def test_auth_register_validation_422(
@@ -143,3 +152,23 @@ async def test_auth_register_re_raise_on_unfamiliar_constraint_name(
                 "password": "secret_password",
             },
         )
+
+
+@mark.parametrize("reserved_name", ["admin", "Admin", "SUPPORT", "wyd-support"])
+async def test_auth_register_reserved_username_422(
+    create_client: ClientFactory, reserved_name: str
+) -> None:
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/register",
+        json={
+            "username": reserved_name,
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "value_error"
+    assert response.json()["detail"][0]["loc"] == ["body", "username"]
+    assert response.json()["detail"][0]["msg"] == "Value error, Reserved username"

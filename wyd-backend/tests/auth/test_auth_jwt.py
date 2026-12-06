@@ -231,3 +231,35 @@ async def test_auth_optional_valid_token_unusable_user_is_anonymous(
     assert response.status_code == 200
     assert response.json() == await _anonymous_feed(create_client())
     assert response.json()["posts"] == []
+
+
+@mark.parametrize(
+    "method, path, body",
+    [
+        ("PATCH", "/v1/users/me", {"username": "renamed123"}),
+        ("PATCH", "/v1/users/me/profile", {"bio": "changed"}),
+        ("PUT", "/v1/users/target123/block", None),
+        ("DELETE", "/v1/users/target123/block", None),
+    ],
+)
+async def test_auth_jwt_inactive_user_403_on_write_routes(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    await login(username="target123", email="target123@example.com")
+    client = create_client()
+    client.cookies.set(
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+    )
+    await session.execute(
+        update(User).where(User.id == user.id).values(is_active=False)
+    )
+
+    response = await client.request(method, path, json=body)
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Account is inactive"}
