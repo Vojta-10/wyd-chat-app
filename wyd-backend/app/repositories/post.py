@@ -132,9 +132,10 @@ async def delete_post(session: AsyncSession, post: Post) -> None:
 async def patch_post(
     session: AsyncSession, post: Post, payload: dict[str, Any]
 ) -> Post | None:
-    for key, value in payload.items():
+    for key in payload:
         if key not in POST_UPDATEABLE_COLUMN_SET:
             raise DisallowedUpdateField(field=key)
+    for key, value in payload.items():
         setattr(post, key, value)
     try:
         await session.flush()
