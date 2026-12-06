@@ -70,9 +70,6 @@ async def patch_post(
     return await patch_post_service(session, post_id, user, excluded_payload)
 
 
-# TODO(test): like (PUT)
-#   - post deleted (or a block lands) between the like and the re-read -> 404,
-#     never a 500
 @posts_router.put(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
@@ -82,8 +79,6 @@ async def like_post(
     return await like_post_service(session, post_id, user)
 
 
-# TODO(test): unlike (DELETE)
-#   - post deleted between the unlike and the re-read -> 404, never a 500
 @posts_router.delete(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )

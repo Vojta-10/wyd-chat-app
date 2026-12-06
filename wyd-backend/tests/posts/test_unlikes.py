@@ -1,12 +1,13 @@
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from asyncpg import CheckViolationError  # type: ignore[import-untyped]
-from pytest import mark, raises
-from sqlalchemy import update
+from pytest import MonkeyPatch, mark, raises
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.post import Post
+from app.repositories.post import unlike_post
 from tests.helpers import ClientFactory, LoginUser, PostType, get_like_count
 
 
@@ -141,3 +142,26 @@ async def test_post_unlike_visibility_nobody(
 
     like_count = await get_like_count(created_post.id, session)
     assert like_count == 1
+
+
+async def test_post_unlike_race_post_deleted_between_unlike_and_reread(
+    post: PostType, login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, _ = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    like = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert like.status_code == 200
+
+    async def unlike_then_delete_post(
+        session: AsyncSession, post_id: UUID, user_id: UUID
+    ) -> None:
+        await unlike_post(session, post_id, user_id)
+        connection = await session.connection()
+        await connection.execute(delete(Post).where(Post.id == post_id))
+
+    monkeypatch.setattr("app.services.posts.unlike_post", unlike_then_delete_post)
+
+    response = await stranger.client.delete(f"/v1/posts/{created_post.id}/like")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"

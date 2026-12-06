@@ -1,10 +1,13 @@
-from uuid import uuid7
+from uuid import UUID, uuid7
 
-from pytest import Subtests, mark
-from sqlalchemy import update
+from pytest import MonkeyPatch, Subtests, mark
+from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.post import Post
 from app.models.user import User
+from app.models.user_block import UserBlock
+from app.repositories.post import like_post
 from tests.helpers import ClientFactory, LoginUser, PostType, get_like_count
 
 
@@ -149,3 +152,50 @@ async def test_post_like_not_logged_in(
 
     response = await client.put(f"/v1/posts/{created_post.id}/like")
     assert response.status_code == 401
+
+
+async def test_post_like_race_post_deleted_between_like_and_reread(
+    post: PostType, login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, _ = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    async def like_then_delete_post(
+        session: AsyncSession, post_id: UUID, user_id: UUID
+    ) -> None:
+        await like_post(session, post_id, user_id)
+        connection = await session.connection()
+        await connection.execute(delete(Post).where(Post.id == post_id))
+
+    monkeypatch.setattr("app.services.posts.like_post", like_then_delete_post)
+
+    response = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"
+
+
+@mark.parametrize("block_direction", ["owner_to_stranger", "stranger_to_owner"])
+async def test_post_like_race_block_lands_between_like_and_reread(
+    post: PostType, login: LoginUser, monkeypatch: MonkeyPatch, block_direction: str
+) -> None:
+    created_post, owner = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+    if block_direction == "owner_to_stranger":
+        blocker_id, blocked_id = owner.id, stranger.id
+    elif block_direction == "stranger_to_owner":
+        blocker_id, blocked_id = stranger.id, owner.id
+
+    async def like_then_block(
+        session: AsyncSession, post_id: UUID, user_id: UUID
+    ) -> None:
+        await like_post(session, post_id, user_id)
+        connection = await session.connection()
+        await connection.execute(
+            insert(UserBlock).values(blocker_id=blocker_id, blocked_id=blocked_id)
+        )
+
+    monkeypatch.setattr("app.services.posts.like_post", like_then_block)
+
+    response = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"
