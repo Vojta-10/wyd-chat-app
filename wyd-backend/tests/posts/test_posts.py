@@ -133,3 +133,18 @@ async def test_posts_owner_without_user_profile_row_can_patch_and_delete(
 
     delete_response = await owner.client.delete(f"/v1/posts/{created_post.id}")
     assert delete_response.status_code == 204
+
+
+async def test_posts_stranger_patch_delete_403_detail(
+    post: PostType, login: LoginUser
+) -> None:
+    created_post, _ = post
+    stranger = await login(username="vojta123", email="vojta123@example.com")
+
+    patch_response = await stranger.client.patch(
+        f"/v1/posts/{created_post.id}", json={"description": "pwned"}
+    )
+    delete_response = await stranger.client.delete(f"/v1/posts/{created_post.id}")
+    assert patch_response.status_code == delete_response.status_code == 403
+    assert patch_response.json() == {"detail": "Post not accessible"}
+    assert delete_response.json() == {"detail": "Post not accessible"}

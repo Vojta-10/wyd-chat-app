@@ -245,3 +245,19 @@ async def test_post_like_race_user_deleted_between_check_and_insert_reraises(
     assert (
         excinfo.value.driver_exception.constraint_name == "fk_post_likes_user_id_users"
     )
+
+
+async def test_post_like_visibility_logged_in_viewer_can_like(
+    post: PostType, login: LoginUser
+) -> None:
+    created_post, owner = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+    set_visibility = await owner.client.patch(
+        "/v1/users/me/profile", json={"visibility": "logged-in"}
+    )
+    assert set_visibility.status_code == 200
+
+    like_response = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert like_response.status_code == 200
+    assert like_response.json()["is_liked"] is True
+    assert like_response.json()["like_count"] == 1

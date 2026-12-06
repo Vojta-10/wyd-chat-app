@@ -1,7 +1,9 @@
 from uuid import uuid7
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
 from tests.helpers import LoginUser, PostType, get_like_count
 
 
@@ -49,3 +51,17 @@ async def test_post_delete_likes_are_gone_cascade(
 
     after_like_count = await get_like_count(created_post.id, session)
     assert after_like_count == 0
+
+
+async def test_post_delete_stranger_on_inactive_authors_post_404(
+    post: PostType, login: LoginUser, session: AsyncSession
+) -> None:
+    created_post, author = post
+    stranger = await login(username="vojta123", email="vojta123@example.com")
+    await session.execute(
+        update(User).where(User.id == author.id).values(is_active=False)
+    )
+
+    response = await stranger.client.delete(f"/v1/posts/{created_post.id}")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Post not found"}
