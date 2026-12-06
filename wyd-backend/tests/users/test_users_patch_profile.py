@@ -316,6 +316,11 @@ async def test_users_patch_profile_bio_newline_max_length(login: LoginUser) -> N
         ("pronouns", "he\r\nhim\r\nhis"),
         ("pronouns", "he\u202e/him"),
         ("bio", "ahoj\u202ehello"),
+        # bio exempts only \n: other control chars stay rejected
+        ("bio", "ahoj\x00hello"),
+        ("bio", "ahoj\thello"),
+        ("bio", "ahoj\rhello"),
+        ("display_name", "ahoj\x00ahoj"),
     ],
 )
 async def test_users_patch_profile_reject_control_chars(

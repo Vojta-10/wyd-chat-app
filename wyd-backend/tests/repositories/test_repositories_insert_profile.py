@@ -1,9 +1,12 @@
+from uuid import UUID
+
 from asyncpg import ForeignKeyViolationError  # type: ignore[import-untyped]
-from pytest import raises
+from pytest import MonkeyPatch, raises
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import UserProfileInsertError
 from app.models.user import User
 from app.repositories.user_profile import insert_profile_if_missing
 from tests.helpers import LoginUser
@@ -32,3 +35,19 @@ async def test_direct_repo_insert_profile_if_missing_reraises_fk_violation_when_
         excinfo.value.driver_exception.constraint_name
         == "fk_user_profiles_user_id_users"
     )
+
+
+async def test_direct_repo_insert_profile_if_missing_raises_when_row_vanishes(
+    login: LoginUser, session: AsyncSession, monkeypatch: MonkeyPatch
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    async def no_profile(session: AsyncSession, user_id: UUID) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "app.repositories.user_profile.get_users_profile_by_user_id", no_profile
+    )
+
+    with raises(UserProfileInsertError):
+        await insert_profile_if_missing(session, user.id, user.username)

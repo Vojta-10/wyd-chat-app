@@ -147,3 +147,27 @@ async def test_users_patch_short_reserved_names(
     assert response.status_code == 422
     # min_length=5 rejects these before the reserved-name check can run
     assert response.json()["detail"][0]["type"] == "string_too_short"
+
+
+@mark.parametrize(
+    "username, error_type",
+    [
+        ("abcd", "string_too_short"),
+        ("a" * 65, "string_too_long"),
+        ("ab/cd", "string_pattern_mismatch"),
+        ("abc@de", "string_pattern_mismatch"),
+    ],
+)
+async def test_users_patch_username_validation_422(
+    login: LoginUser, username: str, error_type: str
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    response = await user.client.patch("/v1/users/me", json={"username": username})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == error_type
+    assert response.json()["detail"][0]["loc"] == ["body", "username"]
+
+    refetch = await user.client.get("/v1/users/me")
+    assert refetch.status_code == 200
+    assert refetch.json()["username"] == "vojta123"

@@ -133,3 +133,26 @@ async def test_users_get_username_block_either_direction(
 
     response4 = await user_b.client.get(f"/v1/users/{user_b.username}")
     assert response4.status_code == 200
+
+
+@mark.parametrize("viewer", ["stranger", "anonymous"])
+async def test_users_get_username_other_viewer_public_shape(
+    login: LoginUser, create_client: ClientFactory, viewer: str
+) -> None:
+    target = await login(username="vojta123", email="vojta123@example.com")
+    if viewer == "stranger":
+        client = (await login(username="vojta321", email="vojta321@example.com")).client
+    elif viewer == "anonymous":
+        client = create_client()
+
+    response = await client.get(f"/v1/users/{target.username}")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(target.id)
+    assert data.keys() == {"id", "created_at", "username", "user_profile"}
+    assert data["user_profile"].keys() == {
+        "display_name",
+        "bio",
+        "accent_color",
+        "pronouns",
+    }

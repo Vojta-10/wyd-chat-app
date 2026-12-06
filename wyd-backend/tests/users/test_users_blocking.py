@@ -45,11 +45,13 @@ async def test_users_block_happy_path(
         assert blocked_id == user_b.id
 
 
-async def test_users_block_self_block(login: LoginUser) -> None:
+async def test_users_block_self_block(login: LoginUser, session: AsyncSession) -> None:
     user = await login(username="VojTA123", email="vojta@example.com")
 
     response = await user.client.put(f"/v1/users/{user.username.upper()}/block")
     assert response.status_code == 400
+    assert response.json() == {"detail": "Can not block yourself"}
+    assert await get_block_rows(session) == []
 
 
 async def test_users_block_unknown_username(login: LoginUser) -> None:
@@ -227,3 +229,27 @@ async def test_users_unblock_inactive_target_same_404_as_unknown(
     assert inactive.status_code == unknown.status_code == 404
     assert inactive.json() == unknown.json()
     assert len(await get_block_rows(session)) == 1
+
+
+async def test_users_unblock_makes_profile_and_posts_visible_again(
+    login: LoginUser, create_post: PostFactory
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+    post_b = await create_post(user_b)
+
+    block = await user_a.client.put(f"/v1/users/{user_b.username}/block")
+    assert block.status_code == 204
+    hidden = await user_a.client.get(f"/v1/users/{user_b.username}")
+    assert hidden.status_code == 404
+
+    unblock = await user_a.client.delete(f"/v1/users/{user_b.username}/block")
+    assert unblock.status_code == 204
+
+    profile = await user_a.client.get(f"/v1/users/{user_b.username}")
+    assert profile.status_code == 200
+    posts = await user_a.client.get(f"/v1/users/{user_b.username}/posts")
+    assert posts.status_code == 200
+    assert [p["id"] for p in posts.json()["posts"]] == [str(post_b.id)]
+    single = await user_a.client.get(f"/v1/posts/{post_b.id}")
+    assert single.status_code == 200
