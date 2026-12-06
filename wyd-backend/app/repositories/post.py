@@ -171,14 +171,15 @@ async def unlike_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> No
 
 
 async def can_user_a_view_user_b_post(
-    session: AsyncSession, a_id: UUID | None, b_id: UUID
+    session: AsyncSession, a_id: UUID, b_id: UUID
 ) -> User | None:
-    stmt = select(User).where(User.id == b_id, User.is_active).join(User.user_profile)
-
-    if a_id is not None:
-        stmt = stmt.where(
-            or_(UserProfile.visibility != "nobody", UserProfile.user_id == a_id)
-        )
-    else:
-        stmt = stmt.where(UserProfile.visibility == "everybody")
+    # outer join + COALESCE: same rule as get_sql_stmt_post_info, so an author
+    # without a profile row counts as "everybody" here too
+    visibility = func.coalesce(UserProfile.visibility, "everybody")
+    stmt = (
+        select(User)
+        .outerjoin(User.user_profile)
+        .where(User.id == b_id, User.is_active)
+        .where(or_(visibility != "nobody", User.id == a_id))
+    )
     return (await session.execute(stmt)).scalar_one_or_none()

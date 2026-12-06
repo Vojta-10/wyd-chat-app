@@ -2,9 +2,12 @@ from typing import Literal, assert_never
 
 import httpx
 from pytest import Subtests, mark
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import AllowedPostsVisibility
-from tests.helpers import ClientFactory, LoginUser, UserResponse
+from app.models.user_profile import UserProfile
+from tests.helpers import ClientFactory, LoginUser, PostType, UserResponse
 
 
 @mark.parametrize(
@@ -111,3 +114,22 @@ async def test_posts_methods(
                     assert refetch.status_code == 404
                 else:
                     assert_never(outcome)
+
+
+async def test_posts_owner_without_user_profile_row_can_patch_and_delete(
+    post: PostType, session: AsyncSession
+) -> None:
+    created_post, owner = post
+    await session.execute(delete(UserProfile).where(UserProfile.user_id == owner.id))
+
+    get_response = await owner.client.get(f"/v1/posts/{created_post.id}")
+    assert get_response.status_code == 200
+
+    patch_response = await owner.client.patch(
+        f"/v1/posts/{created_post.id}", json={"description": "Edited"}
+    )
+    assert patch_response.status_code == 200
+    assert patch_response.json()["description"] == "Edited"
+
+    delete_response = await owner.client.delete(f"/v1/posts/{created_post.id}")
+    assert delete_response.status_code == 204

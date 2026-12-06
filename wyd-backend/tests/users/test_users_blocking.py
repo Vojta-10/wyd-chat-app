@@ -1,6 +1,8 @@
 from pytest import Subtests
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
 from tests.helpers import (
     ClientFactory,
     LoginUser,
@@ -191,3 +193,37 @@ async def test_users_unblock_not_logged_in(create_client: ClientFactory) -> None
 
     response = await client.delete("/v1/users/example_username/block")
     assert response.status_code == 401
+
+
+async def test_users_block_inactive_target_same_404_as_unknown(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    target = await login(username="vojta321", email="vojta321@example.com")
+    await session.execute(
+        update(User).where(User.id == target.id).values(is_active=False)
+    )
+
+    inactive = await user.client.put(f"/v1/users/{target.username}/block")
+    unknown = await user.client.put("/v1/users/abcde/block")
+    assert inactive.status_code == unknown.status_code == 404
+    assert inactive.json() == unknown.json()
+    assert await get_block_rows(session) == []
+
+
+async def test_users_unblock_inactive_target_same_404_as_unknown(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    target = await login(username="vojta321", email="vojta321@example.com")
+    block = await user.client.put(f"/v1/users/{target.username}/block")
+    assert block.status_code == 204
+    await session.execute(
+        update(User).where(User.id == target.id).values(is_active=False)
+    )
+
+    inactive = await user.client.delete(f"/v1/users/{target.username}/block")
+    unknown = await user.client.delete("/v1/users/abcde/block")
+    assert inactive.status_code == unknown.status_code == 404
+    assert inactive.json() == unknown.json()
+    assert len(await get_block_rows(session)) == 1

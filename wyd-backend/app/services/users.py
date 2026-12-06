@@ -46,7 +46,7 @@ async def block_user_service(
     if user.username.lower() == target_username.lower():
         raise BlockSelfError()
     target_user = await get_user_by_username_no_profile_join(session, target_username)
-    if target_user is None:
+    if target_user is None or not target_user.is_active:
         raise UserNotFound()
     await block_user(session, user.id, target_user.id)
     await delete_likes_both_directions(session, user.id, target_user.id)
@@ -56,6 +56,6 @@ async def delete_block_service(
     session: AsyncSession, user: User, target_username: str
 ) -> None:
     target_user = await get_user_by_username_no_profile_join(session, target_username)
-    if target_user is None:
+    if target_user is None or not target_user.is_active:
         raise UserNotFound()
     await unblock_user(session, user.id, target_user.id)
