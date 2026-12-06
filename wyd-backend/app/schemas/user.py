@@ -78,7 +78,9 @@ class UserSelf(BaseModel):
 class UserPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: Annotated[
-        str | None, username_constraint, username_not_reserved(reserved_usernames)
+        str | None,
+        username_constraint,
+        username_not_reserved(reserved_usernames),
     ] = None
 
     @field_validator("username", mode="before")

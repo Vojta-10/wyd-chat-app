@@ -5,6 +5,7 @@ ACCESS_TOKEN_AUDIENCE = "access_token"  # noqa: S105
 ACCESS_COOKIE_NAME = "__Host-bearer-token"
 AllowedThemes = Literal["light", "dark", "system"]
 AllowedPostsVisibility = Literal["everybody", "logged-in", "nobody"]
+DUMMY_HASH_PASSWORD = "dummy-password-hash"  # noqa: S105
 
 
 class CookieOptions(TypedDict):

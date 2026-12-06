@@ -3,8 +3,19 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, Select, and_, delete, exists, func, or_, select
+from asyncpg import ForeignKeyViolationError  # type: ignore[import-untyped]
+from sqlalchemy import (
+    Row,
+    Select,
+    and_,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -61,11 +72,17 @@ def get_sql_stmt_post_info(
         .where(User.is_active)
         .where(~exists_subq1, ~exists_subq2)
     )
+
+    visibility = func.coalesce(UserProfile.visibility, "everybody")
+
     if user_id is None:
-        stmt = stmt.where(UserProfile.visibility == "everybody")
+        stmt = stmt.where(visibility == "everybody")
     else:
         stmt = stmt.where(
-            or_(UserProfile.visibility != "nobody", UserProfile.user_id == user_id)
+            or_(
+                visibility != "nobody",
+                UserProfile.user_id == user_id,
+            )
         )
     return stmt
 
@@ -117,9 +134,10 @@ async def delete_post(session: AsyncSession, post: Post) -> None:
 async def patch_post(
     session: AsyncSession, post: Post, payload: dict[str, Any]
 ) -> Post | None:
-    for key, value in payload.items():
+    for key in payload:
         if key not in POST_UPDATEABLE_COLUMN_SET:
             raise DisallowedUpdateField(field=key)
+    for key, value in payload.items():
         setattr(post, key, value)
     try:
         await session.flush()
@@ -134,7 +152,15 @@ async def like_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> None
         .values(post_id=post_id, user_id=user_id)
         .on_conflict_do_nothing(index_elements=[PostLike.post_id, PostLike.user_id])
     )
-    await session.execute(stmt)
+    try:
+        async with session.begin_nested():
+            await session.execute(stmt)
+    except IntegrityError as e:
+        if not isinstance(e.driver_exception, ForeignKeyViolationError):
+            raise
+
+        if e.driver_exception.constraint_name != "fk_post_likes_post_id_posts":
+            raise
 
 
 async def unlike_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> None:
@@ -145,14 +171,15 @@ async def unlike_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> No
 
 
 async def can_user_a_view_user_b_post(
-    session: AsyncSession, a_id: UUID | None, b_id: UUID
+    session: AsyncSession, a_id: UUID, b_id: UUID
 ) -> User | None:
-    stmt = select(User).where(User.id == b_id, User.is_active).join(User.user_profile)
-
-    if a_id is not None:
-        stmt = stmt.where(
-            or_(UserProfile.visibility != "nobody", UserProfile.user_id == a_id)
-        )
-    else:
-        stmt = stmt.where(UserProfile.visibility == "everybody")
+    # outer join + COALESCE: same rule as get_sql_stmt_post_info, so an author
+    # without a profile row counts as "everybody" here too
+    visibility = func.coalesce(UserProfile.visibility, "everybody")
+    stmt = (
+        select(User)
+        .outerjoin(User.user_profile)
+        .where(User.id == b_id, User.is_active)
+        .where(or_(visibility != "nobody", User.id == a_id))
+    )
     return (await session.execute(stmt)).scalar_one_or_none()
