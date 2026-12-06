@@ -1,7 +1,9 @@
 from uuid import UUID, uuid7
 
-from pytest import MonkeyPatch, Subtests, mark
+from asyncpg import ForeignKeyViolationError  # type: ignore[import-untyped]
+from pytest import MonkeyPatch, Subtests, mark, raises
 from sqlalchemy import delete, insert, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.post import Post
@@ -199,3 +201,47 @@ async def test_post_like_race_block_lands_between_like_and_reread(
     response = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
     assert response.status_code == 404
     assert response.json()["detail"] == "Post not found"
+
+
+async def test_post_like_race_post_deleted_between_check_and_insert(
+    post: PostType, login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, _ = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    async def delete_post_then_like(
+        session: AsyncSession, post_id: UUID, user_id: UUID
+    ) -> None:
+        connection = await session.connection()
+        await connection.execute(delete(Post).where(Post.id == post_id))
+        await like_post(session, post_id, user_id)
+
+    monkeypatch.setattr("app.services.posts.like_post", delete_post_then_like)
+
+    response = await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"
+
+
+async def test_post_like_race_user_deleted_between_check_and_insert_reraises(
+    post: PostType, login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, _ = post
+    stranger = await login(username="Vojta123", email="vojta123@example.com")
+
+    async def delete_user_then_like(
+        session: AsyncSession, post_id: UUID, user_id: UUID
+    ) -> None:
+        connection = await session.connection()
+        await connection.execute(delete(User).where(User.id == user_id))
+        await like_post(session, post_id, user_id)
+
+    monkeypatch.setattr("app.services.posts.like_post", delete_user_then_like)
+
+    with raises(IntegrityError) as excinfo:
+        await stranger.client.put(f"/v1/posts/{created_post.id}/like")
+
+    assert isinstance(excinfo.value.driver_exception, ForeignKeyViolationError)
+    assert (
+        excinfo.value.driver_exception.constraint_name == "fk_post_likes_user_id_users"
+    )
