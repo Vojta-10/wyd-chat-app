@@ -1,8 +1,10 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid7
 
-from pytest import mark
-from sqlalchemy import update
+from pytest import MonkeyPatch, mark
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.post import Post
@@ -81,3 +83,22 @@ async def test_patch_post_mass_assignment(
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "extra_forbidden"
     assert response.json()["detail"][0]["loc"] == ["body", attribute]
+
+
+async def test_patch_post_race_post_deleted_between_ownership_check_and_flush(
+    post: PostType, session: AsyncSession, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, user = post
+    original_flush = session.flush
+
+    async def delete_post_flush(objects: Sequence[Any] | None = None) -> None:
+        connection = await session.connection()
+        await connection.execute(delete(Post).where(Post.id == created_post.id))
+        await original_flush(objects)
+
+    monkeypatch.setattr(session, "flush", delete_post_flush)
+
+    response = await user.client.patch(
+        f"/v1/posts/{created_post.id}", json={"description": "Changed description"}
+    )
+    assert response.status_code == 404

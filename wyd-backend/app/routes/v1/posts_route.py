@@ -60,8 +60,6 @@ async def delete_post(
     await delete_post_service(session, post_id, user)
 
 
-# TODO(test): PATCH /v1/posts/{post_id}
-#   - race: post deleted between the ownership check and the flush -> 404, not 500
 @posts_router.patch(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
