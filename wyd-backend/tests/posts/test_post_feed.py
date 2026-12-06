@@ -170,3 +170,55 @@ async def test_post_feed_same_shape_as_single_get_post(post: PostType) -> None:
     feed_post_shape = await user.client.get("/v1/posts/")
     assert feed_post_shape.status_code == 200
     assert feed_post_shape.json()["posts"][0] == get_post_shape.json()
+
+
+@mark.parametrize("block_direction", ["a_b", "b_a"])
+async def test_post_feed_block_both_direction_posts_hidden(
+    login: LoginUser, create_post: PostFactory, block_direction: str
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+    user_c = await login(username="vojta312", email="vojta312@example.com")
+    post_one = await create_post(user_c)
+    post_two = await create_post(user_c)
+    post_a = await create_post(user_a)
+    post_b = await create_post(user_b)
+    expected_posts_a: list[UUID] = [post_a.id, post_two.id, post_one.id]
+    expected_posts_b: list[UUID] = [post_b.id, post_two.id, post_one.id]
+
+    if block_direction == "a_b":
+        block = await user_a.client.put(f"/v1/users/{user_b.username}/block")
+        assert block.status_code == 204
+    else:
+        block = await user_b.client.put(f"/v1/users/{user_a.username}/block")
+        assert block.status_code == 204
+
+    feed_a = await user_a.client.get("/v1/posts/")
+    assert feed_a.status_code == 200
+    assert [UUID(post["id"]) for post in feed_a.json()["posts"]] == expected_posts_a
+    feed_b = await user_b.client.get("/v1/posts/")
+    assert feed_b.status_code == 200
+    assert [UUID(post["id"]) for post in feed_b.json()["posts"]] == expected_posts_b
+
+
+async def test_post_feed_hide_nobody_authors(
+    login: LoginUser, create_post: PostFactory
+) -> None:
+    user_a = await login(username="vojta123", email="vojta123@example.com")
+    user_b = await login(username="vojta321", email="vojta321@example.com")
+    user_c = await login(username="vojta312", email="vojta312@example.com")
+
+    response = await user_a.client.patch(
+        "/v1/users/me/profile", json={"visibility": "nobody"}
+    )
+    assert response.status_code == 200
+
+    post_a = await create_post(user_a)
+    post_c = await create_post(user_c)
+
+    feed = await user_b.client.get("/v1/posts/")
+    assert feed.status_code == 200
+    assert [UUID(post["id"]) for post in feed.json()["posts"]] == [post_c.id]
+    feed = await user_a.client.get("/v1/posts/")
+    assert feed.status_code == 200
+    assert [UUID(post["id"]) for post in feed.json()["posts"]] == [post_c.id, post_a.id]
