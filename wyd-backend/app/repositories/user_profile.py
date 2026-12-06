@@ -14,14 +14,13 @@ USER_PROFILE_UPDATEABLE_COLUMN_SET: frozenset[str] = frozenset(
 )
 
 
-# TODO(test): a key outside the allowlist (e.g. "user_id") raises
-#   DisallowedUpdateField and nothing is written to the DB
 async def patch_user_profile(
     session: AsyncSession, user_profile: UserProfile, payload: dict[str, Any]
 ) -> UserProfile:
-    for key, value in payload.items():
+    for key in payload:
         if key not in USER_PROFILE_UPDATEABLE_COLUMN_SET:
             raise DisallowedUpdateField(key)
+    for key, value in payload.items():
         setattr(user_profile, key, value)
     await session.flush()
     return user_profile

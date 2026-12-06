@@ -39,14 +39,13 @@ async def create_user(
     return new_user
 
 
-# TODO(test): a key outside the allowlist (e.g. "is_active") raises
-#   DisallowedUpdateField and nothing is written to the DB
 async def update_user(
     session: AsyncSession, user: User, payload: dict[str, Any]
 ) -> None:
-    for key, value in payload.items():
+    for key in payload:
         if key not in USER_UPDATEABLE_COLUMN_SET:
             raise DisallowedUpdateField(key)
+    for key, value in payload.items():
         setattr(user, key, value)
     try:
         await session.flush()
