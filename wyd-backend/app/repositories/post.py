@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from asyncpg import ForeignKeyViolationError  # type: ignore[import-untyped]
 from sqlalchemy import (
     Row,
     Select,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -150,7 +152,15 @@ async def like_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> None
         .values(post_id=post_id, user_id=user_id)
         .on_conflict_do_nothing(index_elements=[PostLike.post_id, PostLike.user_id])
     )
-    await session.execute(stmt)
+    try:
+        async with session.begin_nested():
+            await session.execute(stmt)
+    except IntegrityError as e:
+        if not isinstance(e.driver_exception, ForeignKeyViolationError):
+            raise
+
+        if e.driver_exception.constraint_name != "fk_post_likes_post_id_posts":
+            raise
 
 
 async def unlike_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> None:
