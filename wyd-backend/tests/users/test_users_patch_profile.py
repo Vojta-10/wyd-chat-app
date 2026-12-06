@@ -311,6 +311,7 @@ async def test_users_patch_profile_bio_newline_max_length(login: LoginUser) -> N
         ("display_name", "ahoj\nahoj\nah"),
         ("display_name", "ahoj\r\nahoj\r\nah"),
         ("display_name", "ahoj\u202eahoj"),
+        ("display_name", "ahoj\x85ahoj"),
         ("pronouns", "he\nhim\nhis"),
         ("pronouns", "he\r\nhim\r\nhis"),
         ("pronouns", "he\u202e/him"),

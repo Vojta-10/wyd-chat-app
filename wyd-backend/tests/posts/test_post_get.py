@@ -50,6 +50,9 @@ async def test_post_get_author_without_user_profile_row(
     created_post, author = post
     stranger = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
+    # a like by the author, so is_liked == False below can fail for the viewers
+    like = await author.client.put(f"/v1/posts/{created_post.id}/like")
+    assert like.status_code == 200
     await session.execute(delete(UserProfile).where(UserProfile.user_id == author.id))
     anonymous_response = await client.get(f"/v1/posts/{created_post.id}")
     assert anonymous_response.status_code == 200

@@ -69,8 +69,8 @@ async def test_users_patch_validations(login: LoginUser, subtests: Subtests) -> 
         assert response.json()["detail"][0]["type"] == "value_error"
         assert response.json()["detail"][0]["loc"] == ["body", "username"]
         assert (
-            response.json()["detail"][0]["msg"].split(",")[1].strip()
-            == "Username must not be null"
+            response.json()["detail"][0]["msg"]
+            == "Value error, Username must not be null"
         )
         refetch = await user.client.get("/v1/users/me")
         assert refetch.status_code == 200
@@ -134,9 +134,7 @@ async def test_users_patch_reserved_usernames(
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "value_error"
     assert response.json()["detail"][0]["loc"] == ["body", "username"]
-    assert (
-        response.json()["detail"][0]["msg"].split(",")[1].strip() == "Reserved username"
-    )
+    assert response.json()["detail"][0]["msg"] == "Value error, Reserved username"
 
 
 @mark.parametrize("reserved_name", ["me", "wyd"])
@@ -147,3 +145,5 @@ async def test_users_patch_short_reserved_names(
 
     response = await user.client.patch("/v1/users/me", json={"username": reserved_name})
     assert response.status_code == 422
+    # min_length=5 rejects these before the reserved-name check can run
+    assert response.json()["detail"][0]["type"] == "string_too_short"

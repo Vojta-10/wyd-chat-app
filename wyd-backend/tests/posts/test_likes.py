@@ -32,7 +32,7 @@ async def test_post_like_blocked(
     assert like_response.json()["detail"] == "Post not found"
 
     refetch = await owner.client.get(f"/v1/posts/{created_post.id}")
-    assert refetch.json()["like_count"] == created_post.like_count
+    assert refetch.json()["like_count"] == 0
 
 
 async def test_post_like_visibility_nobody(post: PostType, login: LoginUser) -> None:
@@ -50,7 +50,7 @@ async def test_post_like_visibility_nobody(post: PostType, login: LoginUser) -> 
     assert like_response.json()["detail"] == "Post not found"
 
     refetch = await owner.client.get(f"/v1/posts/{created_post.id}")
-    assert refetch.json()["like_count"] == created_post.like_count
+    assert refetch.json()["like_count"] == 0
 
 
 async def test_post_like_unknown_post_inactive_author(
@@ -64,7 +64,7 @@ async def test_post_like_unknown_post_inactive_author(
         assert unknown_post.json()["detail"] == "Post not found"
         refetch = await user.client.get(f"/v1/posts/{created_post.id}")
         assert refetch.status_code == 200
-        assert refetch.json()["like_count"] == created_post.like_count
+        assert refetch.json()["like_count"] == 0
 
     with subtests.test(msg="Like on post with inactive author"):
         await session.execute(
@@ -75,7 +75,7 @@ async def test_post_like_unknown_post_inactive_author(
         assert inactive_author.json()["detail"] == "Post not found"
         like_count = await get_like_count(created_post.id, session)
 
-        assert like_count == created_post.like_count
+        assert like_count == 0
 
 
 async def test_post_like_happy_path(
