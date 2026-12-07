@@ -51,6 +51,7 @@ Temporary Items
 .apdisk
 
 .env
+.coverage
 
 # Claude Code: symlink to the shared teacher-mode skill (lives in Projects/.claude/) + personal settings
 .claude/skills/teacher-mode
