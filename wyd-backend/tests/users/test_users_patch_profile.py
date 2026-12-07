@@ -305,6 +305,21 @@ async def test_users_patch_profile_bio_newline_max_length(login: LoginUser) -> N
     assert refetch.json()["user_profile"]["bio"] == 63 * "a\n" + "a"
 
 
+async def test_users_patch_profile_bio_non_string_rejected(login: LoginUser) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    prefetch = await user.client.get("/v1/users/me")
+    assert prefetch.status_code == 200
+    response = await user.client.patch("/v1/users/me/profile", json={"bio": 123})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_type"
+    assert response.json()["detail"][0]["loc"] == ["body", "bio"]
+    refetch = await user.client.get("/v1/users/me")
+    assert refetch.status_code == 200
+
+    assert refetch.json()["user_profile"] == prefetch.json()["user_profile"]
+
+
 @mark.parametrize(
     "field, value",
     [
