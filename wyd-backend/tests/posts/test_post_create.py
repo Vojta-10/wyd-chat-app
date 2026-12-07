@@ -1,5 +1,12 @@
-from pytest import mark
+from uuid import UUID
 
+from pytest import MonkeyPatch, mark
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.post import Post
+from app.models.user import User
+from app.repositories.post import create_post
 from tests.helpers import ClientFactory, LoginUser
 
 
@@ -66,3 +73,30 @@ async def test_create_new_post(login: LoginUser) -> None:
     assert post["author"]["display_name"] == user.username
     assert post["like_count"] == 0
     assert post["is_liked"] is False
+
+
+async def test_create_new_post_race_author_deactivated_before_reread(
+    login: LoginUser, monkeypatch: MonkeyPatch
+) -> None:
+    user = await login(username="Vojta123", email="vojta@example.com")
+
+    async def create_then_deactivate_author(
+        session: AsyncSession, user_id: UUID, description: str
+    ) -> Post:
+        new_post = await create_post(session, user_id, description)
+        connection = await session.connection()
+        await connection.execute(
+            update(User).where(User.id == user_id).values(is_active=False)
+        )
+        return new_post
+
+    monkeypatch.setattr("app.services.posts.create_post", create_then_deactivate_author)
+
+    response = await user.client.post("/v1/posts/", json={"description": "Raced"})
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"
+
+    # The 404 rolled the request back: the author is active again, the post is gone.
+    feed = await user.client.get("/v1/posts/")
+    assert feed.status_code == 200
+    assert feed.json()["posts"] == []
