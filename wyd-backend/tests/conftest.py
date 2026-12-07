@@ -18,6 +18,7 @@ from tests.helpers import (
     ClientFactory,
     LoginUser,
     PostFactory,
+    SessionFactory,
     UserResponse,
 )
 
@@ -52,7 +53,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture()
-async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+async def session_factory() -> AsyncGenerator[SessionFactory]:
     from app.main import app
 
     engine = create_async_engine(
@@ -81,7 +82,7 @@ async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
 
 @pytest.fixture(name="session")
 async def session_fixture(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: SessionFactory,
 ) -> AsyncGenerator[AsyncSession]:
     session = session_factory()
     try:
@@ -121,7 +122,7 @@ async def login_user_fixture(
 
 @pytest.fixture(name="create_client")
 async def client_factory_fixture(
-    session_factory: async_sessionmaker[AsyncSession],  # Needs the app.state to be set.
+    session_factory: SessionFactory,  # Needs the app.state to be set.
 ) -> AsyncGenerator[ClientFactory]:
     from app.main import app
 

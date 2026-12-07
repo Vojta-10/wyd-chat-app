@@ -129,7 +129,6 @@ async def test_auth_register_extra_field_rejected_422(
 async def test_auth_register_re_raise_on_unfamiliar_constraint_name(
     create_client: ClientFactory,
     monkeypatch: MonkeyPatch,
-    session: AsyncSession,
 ) -> None:
     client = create_client()
 

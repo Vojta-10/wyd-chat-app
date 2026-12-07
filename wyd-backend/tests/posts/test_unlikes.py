@@ -116,6 +116,9 @@ async def test_post_unlike_blocked(
         block = await stranger.client.put(f"/v1/users/{owner.username}/block")
         assert block.status_code == 204
 
+    # Precondition, not the unlike itself: the block already removed the like both
+    # ways. Unliking a visible post without a like is a 200, so the 404 below can
+    # only come from the block check.
     like_count = await get_like_count(created_post.id, session)
     assert like_count == 0
     unlike_response = await stranger.client.delete(f"/v1/posts/{created_post.id}/like")

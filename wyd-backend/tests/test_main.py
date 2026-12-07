@@ -22,7 +22,7 @@ async def test_health_db_ok(create_client: ClientFactory) -> None:
 
 
 async def test_health_db_down_propagates_as_500(
-    create_client: ClientFactory, session: AsyncSession, monkeypatch: MonkeyPatch
+    create_client: ClientFactory, monkeypatch: MonkeyPatch
 ) -> None:
     client = create_client()
 
