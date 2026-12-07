@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from uuid import UUID
 
@@ -7,14 +7,11 @@ import dotenv
 import pytest
 from alembic.command import upgrade
 from alembic.config import Config
-from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.dependencies import get_db_session
 from app.schemas.post import PostPublic
 from tests.helpers import (
     TEST_PASSWORD,
@@ -54,40 +51,43 @@ def pytest_configure(config: pytest.Config) -> None:
     upgrade(alembic_cfg, "heads")
 
 
-@pytest.fixture(name="session")
-async def session_fixture() -> AsyncGenerator[AsyncSession]:
+@pytest.fixture()
+async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+    from app.main import app
+
     engine = create_async_engine(
         get_settings().DATABASE_URL_POOLING.get_secret_value(),
     )
-    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    connection = await engine.connect()
+
+    transaction = await connection.begin()
+
+    session_factory = async_sessionmaker(
+        bind=connection,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+    app.state.session_factory = session_factory
 
     try:
-        async with engine.connect() as conn:
-            await conn.execute(select(1))
-    except Exception:
+        yield session_factory
+    finally:
+        await transaction.rollback()
+        await connection.aclose()
         await engine.dispose()
-        raise
+        delattr(app.state, "session_factory")
 
+
+@pytest.fixture(name="session")
+async def session_fixture(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncGenerator[AsyncSession]:
     session = session_factory()
-
     try:
         yield session
     finally:
-        await session.rollback()
-        await session.close()
-    await engine.dispose()
-
-
-@pytest.fixture(name="session_override")
-def session_override_fixture(session: AsyncSession) -> Generator[FastAPI]:
-    from app.main import app
-
-    async def get_session_override() -> AsyncSession:
-        return session
-
-    app.dependency_overrides[get_db_session] = get_session_override
-    yield app
-    app.dependency_overrides.clear()
+        await session.aclose()
 
 
 @pytest.fixture(name="login")
@@ -121,14 +121,16 @@ async def login_user_fixture(
 
 @pytest.fixture(name="create_client")
 async def client_factory_fixture(
-    session_override: FastAPI,
+    session_factory: async_sessionmaker[AsyncSession],  # Needs the app.state to be set.
 ) -> AsyncGenerator[ClientFactory]:
+    from app.main import app
+
     clients: list[AsyncClient] = []
 
     def _create_client() -> AsyncClient:
 
         client = AsyncClient(
-            transport=ASGITransport(app=session_override), base_url="https://127.0.0.1"
+            transport=ASGITransport(app=app), base_url="https://127.0.0.1"
         )
         clients.append(client)
         return client
