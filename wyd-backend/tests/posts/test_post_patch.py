@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.post import Post
 from app.models.user import User
+from app.repositories.post import patch_post
 from app.schemas.post import PostPublic
 from tests.helpers import LoginUser, PostType
 
@@ -89,22 +90,54 @@ async def test_patch_post_mass_assignment(
 
 
 async def test_patch_post_race_post_deleted_between_ownership_check_and_flush(
-    post: PostType, session: AsyncSession, monkeypatch: MonkeyPatch
+    post: PostType,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     created_post, user = post
-    original_flush = session.flush
+    original_flush = AsyncSession.flush
 
-    async def delete_post_flush(objects: Sequence[Any] | None = None) -> None:
-        connection = await session.connection()
+    async def delete_post_flush(
+        self: AsyncSession, objects: Sequence[Any] | None = None
+    ) -> None:
+        connection = await self.connection()
         await connection.execute(delete(Post).where(Post.id == created_post.id))
-        await original_flush(objects)
+        await original_flush(self, objects)
 
-    monkeypatch.setattr(session, "flush", delete_post_flush)
+    monkeypatch.setattr(AsyncSession, "flush", delete_post_flush)
 
     response = await user.client.patch(
         f"/v1/posts/{created_post.id}", json={"description": "Changed description"}
     )
     assert response.status_code == 404
+
+
+async def test_patch_post_race_author_deactivated_before_reread(
+    post: PostType, monkeypatch: MonkeyPatch
+) -> None:
+    created_post, user = post
+
+    async def patch_then_deactivate_author(
+        session: AsyncSession, db_post: Post, payload: dict[str, Any]
+    ) -> Post | None:
+        updated_post = await patch_post(session, db_post, payload)
+        connection = await session.connection()
+        await connection.execute(
+            update(User).where(User.id == db_post.user_id).values(is_active=False)
+        )
+        return updated_post
+
+    monkeypatch.setattr("app.services.posts.patch_post", patch_then_deactivate_author)
+
+    response = await user.client.patch(
+        f"/v1/posts/{created_post.id}", json={"description": "Changed description"}
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Post not found"
+
+    # The 404 rolled the request back: the author is active again, the edit is gone.
+    refetch = await user.client.get(f"/v1/posts/{created_post.id}")
+    assert refetch.status_code == 200
+    assert refetch.json()["description"] == created_post.description
 
 
 @mark.parametrize(

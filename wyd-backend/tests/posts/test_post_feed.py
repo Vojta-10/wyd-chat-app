@@ -124,6 +124,16 @@ async def test_post_feed_pagination(
         for post in feed.json()["posts"]:
             post_feed_seen.append(UUID(post["id"]))
 
+        # Post Creation between two pages, no duplication, correct feed
+        if current_page % 2 == 0:
+            await create_post(user)
+        else:
+            # Cursor deleted between two pages, still correct feed, Post.id
+            # < cursor is correct
+            if next_cursor is not None:
+                res = await user.client.delete(f"/v1/posts/{next_cursor}")
+                assert res.status_code == 204
+
     assert post_feed_seen == reverse_creation_order
     assert next_cursor is None
 
@@ -152,8 +162,10 @@ async def test_post_feed_malformed(
 
 
 @mark.parametrize("param, value", [("page_size", 1), ("page_size", 100)])
-async def test_post_feed_valid_edge_cases(
-    create_client: ClientFactory, param: str, value: int
+async def test_post_feed_page_size_bounds_accepted(
+    create_client: ClientFactory,
+    param: str,
+    value: int,
 ) -> None:
     client = create_client()
     params = {param: value}

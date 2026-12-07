@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from httpx import AsyncClient
 from jwt import encode
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.constants import ACCESS_TOKEN_AUDIENCE, ISSUER
@@ -20,7 +20,7 @@ TEST_PASSWORD = "secret123123"
 
 type ClientFactory = Callable[[], AsyncClient]
 type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
-
+type SessionFactory = async_sessionmaker[AsyncSession]
 type PostType = tuple[PostPublic, UserResponse]
 
 

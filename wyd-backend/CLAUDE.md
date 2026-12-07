@@ -249,10 +249,17 @@ The immediate next step after `v1.0.0`, planned for mid-February to end of March
 - **Safety net until then:** Vite's dev proxy locally and a cheap custom domain for the first deploy (F1), so a proxy bug can't break a demo.
 - **Later:** it grows into project 2's API gateway: multi-service routing, JWT checks at the gate, rate limiting, request IDs and health checks.
 
-### Post-MVP (after the reverse proxy; not scheduled yet, order is flexible)
+### M7: Scale (right after the MVP, alongside RP)
+Moved up from post-MVP on 2026-12-07.
+- **Baseline load test first** (Locust or k6: check their current docs when we start). Never point it at the Neon/Railway production deploy (cost, quotas, real users). Use a local or staging stack.
+- **Break it on purpose:** run 2 workers and watch chat and rate limiting break.
+- **Fix:** Redis pub/sub for chat fan-out, Redis-backed rate limits.
+- **Caching candidate:** the public profile body (read-heavy, the same for every viewer). Cache the *data*, never the access decision: `get_public_profile` keeps its per-viewer block check. Invalidate on PATCH `/me`, profile PATCH, rename (the cache key changes!) and deactivation. The feed is per-viewer, so it's not a first candidate: a stale cache after a block is a privacy leak.
+- **Load test again** and compare against the baseline.
+
+### Post-MVP (after RP and M7; not scheduled yet, order is flexible)
 - **M5: Advanced auth:** TOTP 2FA + backup codes + step-up auth; OAuth with GitHub and Google.
 - **M6: Polish and observability:** typing indicators, read receipts, unread counts, presence, notifications; structlog JSON logs, request IDs, OpenTelemetry, audit log; a multi-stage non-root Dockerfile.
-- **M7: Scale:** run 2 workers, watch chat and rate limiting break *on purpose*, then fix them with Redis pub/sub and Redis-backed rate limits.
 - **M8 (optional, at the very end, or saved for the next project): Cloud fundamentals.** WYD stays on Railway. Once the app is finished, learn the basics of one big cloud (AWS, Azure or Google Cloud) and try deploying WYD there: IAM and least privilege, networking (VPC, security groups), a container service (e.g. AWS ECS/App Runner, Azure Container Apps, Google Cloud Run), managed secrets, and billing alerts set up *before* anything else. The user decides at the end whether to do this here or in the next project.
 
 ## Testing conventions (from H1)

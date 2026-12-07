@@ -70,7 +70,8 @@ The rule is to ship early and harden later. Every milestone ends **deployed, tag
 | M3 Realtime DMs over WebSockets | v0.5.0 | two browsers chatting |
 | M4 Group chats + image uploads (R2) | **v1.0.0 MVP** | portfolio launch |
 | **RP Go reverse proxy (own repo, first Go project), right after the MVP:** one origin for the React build, `/api` and WebSockets | v1.1.0 (WYD side) | WYD served from one origin through the proxy |
-| M5+ 2FA/OAuth, polish + observability, Redis scaling (not scheduled yet) | — | — |
+| **M7 Scale, right after the MVP alongside RP:** load test (baseline), run 2 workers and watch chat + rate limits break, fix with Redis, load test again | — | before/after load-test numbers |
+| M5, M6: 2FA/OAuth, polish + observability (not scheduled yet) | — | — |
 | M8 (optional, maybe the next project) Cloud fundamentals: AWS, Azure or Google Cloud | — | WYD redeployed on a big cloud |
 
 The frontend (`wyd-frontend/`) starts at **F1**, after the backend auth is hardened and before realtime chat.

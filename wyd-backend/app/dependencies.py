@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import Cookie, Depends, Request
@@ -11,7 +11,7 @@ from app.models.user import User
 from app.services.auth import get_user_from_access_token
 
 
-async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
+async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
     session = request.app.state.session_factory()
     try:
         yield session

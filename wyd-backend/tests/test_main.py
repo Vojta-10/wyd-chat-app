@@ -22,14 +22,14 @@ async def test_health_db_ok(create_client: ClientFactory) -> None:
 
 
 async def test_health_db_down_propagates_as_500(
-    create_client: ClientFactory, session: AsyncSession, monkeypatch: MonkeyPatch
+    create_client: ClientFactory, monkeypatch: MonkeyPatch
 ) -> None:
     client = create_client()
 
     async def raise_db_error(*args: object, **kwargs: object) -> None:
         raise DBAPIError("SELECT 1", {}, Exception("Database failed"))
 
-    monkeypatch.setattr(session, "execute", raise_db_error)
+    monkeypatch.setattr(AsyncSession, "execute", raise_db_error)
 
     with raises(DBAPIError):
         await client.get("/health")
