@@ -89,17 +89,20 @@ async def test_patch_post_mass_assignment(
 
 
 async def test_patch_post_race_post_deleted_between_ownership_check_and_flush(
-    post: PostType, session: AsyncSession, monkeypatch: MonkeyPatch
+    post: PostType,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     created_post, user = post
-    original_flush = session.flush
+    original_flush = AsyncSession.flush
 
-    async def delete_post_flush(objects: Sequence[Any] | None = None) -> None:
-        connection = await session.connection()
+    async def delete_post_flush(
+        self: AsyncSession, objects: Sequence[Any] | None = None
+    ) -> None:
+        connection = await self.connection()
         await connection.execute(delete(Post).where(Post.id == created_post.id))
-        await original_flush(objects)
+        await original_flush(self, objects)
 
-    monkeypatch.setattr(session, "flush", delete_post_flush)
+    monkeypatch.setattr(AsyncSession, "flush", delete_post_flush)
 
     response = await user.client.patch(
         f"/v1/posts/{created_post.id}", json={"description": "Changed description"}
