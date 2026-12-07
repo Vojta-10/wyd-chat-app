@@ -91,7 +91,8 @@ wyd-backend/
 The user designs the models; Claude reviews them.
 
 - `users`: email (unique, case-insensitive), username (unique), password_hash (nullable for OAuth-only users), email_verified, is_active, timestamps
-- `refresh_tokens`: user_id, family_id, token_hash, expires_at, revoked_at, replaced_by_id, user_agent, ip, created_at
+- `sessions` (one row = one login on one device = one refresh-token family; decided 2026-12-07): user_id, revoked_at, absolute expiry (30 days from login), whatever the sliding idle timeout needs (length and column still to decide), user_agent, ip (display and audit only), created_at. These facts describe the *session*, so they're stored once here and not repeated on every token row.
+- `refresh_tokens`: session_id (= the family), token_hash, expires_at, replaced_by_id, created_at. One row per issued token. Only the newest row of a session is live.
 - `oauth_accounts`: user_id, provider, provider_user_id (unique together)
 - `user_totp`: encrypted secret, enabled_at, hashed single-use backup codes
 - `user_profiles` / settings: display name, bio, pronouns, avatar, banner, accent color, theme, status text, privacy (who can DM me / see my posts)
@@ -129,13 +130,26 @@ Until H1, the README keeps a **"Known security gaps"** list. Being honest about 
 - No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash).
 
 **Tokens and sessions [M1: access JWT only; H1: everything else]**
-- Access token: a JWT. Pin the algorithm on decode, and validate `iss`, `aud`, `exp`, `iat`, `sub`, `jti`. In M1, without refresh tokens, a longer lifetime (~60 min) is an accepted known gap. From H1 it drops to 5–15 minutes.
-- Refresh token: opaque random value (`secrets.token_urlsafe`), stored **hashed** (SHA-256), **rotated on every use**. Reusing an already-rotated token revokes the **whole family** and is logged to the audit log.
-- Logout, "log out all devices", and a sessions list endpoint (list and revoke individual devices).
-- Revoke all sessions on password change.
+
+The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earlier sketch.
+- **Session = family.** Each login on a device creates one `sessions` row. Every refresh token and every access token from that login belongs to it.
+- **Access token:** a JWT. Pin the algorithm on decode, and validate `iss`, `aud`, `exp`, `iat`, `sub`, `jti`. From H1 it carries the session id as a **`sid` claim**, and its lifetime drops to 5–15 minutes (M1's ~60 min was an accepted known gap).
+- **Immediate revocation without Redis:** `get_current_user` already queries Postgres on every request, so it also checks that the `sid` session exists, isn't revoked and hasn't expired. Revoking a session kills every access token carrying that `sid` on its next request, without waiting for `exp`.
+  - Logging out by deleting the cookie only makes *that* browser forget its token. Revocation has to be server-side state.
+  - A denylist of revoked `jti`s doesn't work: on "log out all devices" the server only knows the `jti` of the device that sent the request, never the thief's.
+  - **Not** done: binding an access token to one specific refresh-token row. It gains almost nothing, because the real browser refreshes when that same access token expires, and after a device theft nobody refreshes at all. The kill switches are a session revoke + the `sid` check, and the short lifetime.
+  - **Fails closed:** the check runs on the same Postgres as the user lookup, so if Postgres is down the request fails anyway. Fail open vs. closed becomes a real decision only in **M7**, once a check depends on Redis, which can be down while Postgres is up.
+- **Refresh token:** opaque random value (`secrets.token_urlsafe`), stored **hashed** (SHA-256). It's **rotated on every `/refresh` call** (in practice whenever the access token has expired), not when the refresh token itself expires. Rotation marks the old row replaced (`replaced_by_id`) and issues a new access + refresh token, both in the **same session**.
+- **Reuse detection:** a refresh token that was **already replaced** and comes back to `/refresh` revokes the **whole session** and is logged to the audit log. The server can't tell whether the thief or the real user sent it, so both lose it. If the thief refreshed first, the family revoke is what takes the thief's newer token away. An **expired** refresh token is simply rejected (401), with no revoke.
+- **Lifetimes:** a **30-day absolute cap** fixed at login (a sliding-only lifetime would let a thief who keeps rotating stay in forever) **plus a sliding idle timeout** (length still to decide). Either one ending → log in again.
+- **Revocation triggers:** logout (this session), "log out all devices" (all of the user's sessions), revoking one device from the **sessions list**, password change (all sessions), and reuse detection (automatic).
+- **Sessions list:** one line per device ("Chrome on macOS, last used 2 h ago"), so a user can spot a device they don't know and revoke only that one. `user_agent` and `ip` are for display and audit only, never for enforcement. Revoking on an IP change would log out every phone that switches from Wi-Fi to mobile data, and today the client controls the IP the server sees anyway (the XFF issue).
+- **Cleanup (job in M6/M7; README known gap until then):** a *replaced* row must stay until its own `expires_at`. If it's deleted earlier, a reused stolen token looks "unknown" instead of "reused", the family isn't revoked, and the thief keeps the newer token. Rows of *revoked* or expired sessions can go. For a very large table, look at time-based partitioning in Postgres (M7).
 
 **Cookies, CSRF, CORS [cookies + CORS from M0/M1; CSRF in H1]**
-- Cookies: `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`/`Strict`. Scope the refresh cookie path to the refresh endpoint.
+- Cookies: `Secure`, `HttpOnly`, `SameSite=Lax`/`Strict`, never a `Domain` attribute (host-only; tests assert `domain == ""`).
+  - Access cookie: `__Host-` prefix (requires `Secure`, **no** `Domain`, `Path=/`).
+  - Refresh cookie (decided 2026-12-07): **`__Secure-`** prefix, `Path` scoped to the refresh endpoint, so the browser sends it only to `/refresh`. It can't be `__Host-`, because that prefix requires `Path=/`. `__Http-` would fit, but not every browser supports it (e.g. Safari), and where a prefix isn't supported it's only a name with no checks. Neither `__Secure-` nor `__Http-` forbids `Domain`, so keeping it host-only is the code's job.
 - CSRF: signed double-submit token plus a required custom header on all state-changing requests.
 - CORS: explicit origin allowlist (the Vite dev origin), `allow_credentials=True`, **never** `*`.
 - **Same-site gotcha (F1):** `SameSite` cookies are only sent if the frontend and API are on the *same site*. `wyd.pages.dev` → `wyd-api.onrender.com` is cross-site, and login silently breaks. Fix it with a custom domain (`app.example.com` + `api.example.com`) or a reverse proxy. This is a key lesson.
@@ -215,7 +229,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 1. **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
 2. **Tests:** pytest + Docker Postgres. Turn every `TODO(test)` into a real test, including authz-negative and validation-negative tests.
 3. **Auth hardening:**
-   - refresh token rotation with reuse detection, access token cut to 5–15 min
+   - a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - a sessions list and "log out all devices"
    - CSRF
    - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy
