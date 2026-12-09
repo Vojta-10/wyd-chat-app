@@ -173,9 +173,7 @@ async def refresh_token_service(
     return (token_session.absolute_expiry, new_refresh_token, new_access_token, now)
 
 
-async def revoke_session(
-    session: AsyncSession, token: str | None, settings: Settings
-) -> None:
+async def revoke_session(session: AsyncSession, token: str | None) -> None:
     if token is None:
         return
     token_session = await get_session_from_refresh_token(
