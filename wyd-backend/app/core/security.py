@@ -1,5 +1,8 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from secrets import token_urlsafe
+from uuid import UUID
 
 from anyio import CapacityLimiter, to_thread
 from argon2 import PasswordHasher
@@ -39,6 +42,7 @@ def create_access_token(
     user_id: str,
     jwt_access_token_lifetime: int,
     jwt_secret: SecretStr,
+    session_id: UUID,
 ) -> str:
     now = datetime.now(UTC)
     jwt_body = {
@@ -48,6 +52,7 @@ def create_access_token(
         "iat": now,
         "exp": now + timedelta(minutes=jwt_access_token_lifetime),
         "jti": str(uuid.uuid4()),
+        "sid": str(session_id),
     }
     jwt_token = encode(
         payload=jwt_body,
@@ -57,19 +62,31 @@ def create_access_token(
     return jwt_token
 
 
-def decode_access_token(token: str, jwt_secret: SecretStr) -> uuid.UUID:
+def decode_access_token(
+    token: str, jwt_secret: SecretStr
+) -> tuple[uuid.UUID, uuid.UUID]:
     try:
         payload = decode(
             jwt=token,
             key=jwt_secret.get_secret_value(),
             options={
-                "require": ["exp", "iss", "sub", "iat", "jti"],
+                "require": ["exp", "iss", "sub", "iat", "jti", "sid"],
             },
             issuer=ISSUER,
             audience=ACCESS_TOKEN_AUDIENCE,
             algorithms=[JWT_ENCODING_ALGORITHM],
         )
         user_id: uuid.UUID = uuid.UUID(payload["sub"])
-        return user_id
+        session_id = uuid.UUID(payload["sid"])
+        return user_id, session_id
     except (InvalidTokenError, ValueError) as e:
         raise InvalidToken() from e
+
+
+def create_refresh_token() -> str:
+    token = token_urlsafe(32)
+    return token
+
+
+def hash_refresh_token(token: str) -> str:
+    return sha256(token.encode("UTF-8")).hexdigest()

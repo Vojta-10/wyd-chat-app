@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     JWT_SECRET: SecretStr = Field(min_length=43)
     JWT_ACCESS_TOKEN_LIFETIME: int = Field(ge=10, le=60)
     TLS: bool = True
+    REFRESH_TOKEN_GRACE_WINDOW: int = Field(ge=3, le=30)
     model_config = SettingsConfigDict(
         env_file=f"{Path(__file__).parents[2]}/.env", extra="ignore"
     )

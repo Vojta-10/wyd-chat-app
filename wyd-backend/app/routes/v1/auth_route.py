@@ -1,10 +1,18 @@
-from fastapi import APIRouter, Response, status
+from typing import Annotated
 
-from app.core.constants import ACCESS_COOKIE_NAME, AUTH_COOKIE_OPTIONS
+from fastapi import APIRouter, Cookie, Request, Response, status
+
+from app.core.constants import (
+    ACCESS_COOKIE_NAME,
+    ACCESS_COOKIE_OPTIONS,
+    REFRESH_COOKIE_NAME,
+    REFRESH_COOKIE_OPTIONS,
+    SESSION_ABSOLUTE_LIFETIME,
+)
 from app.dependencies import GetSettingsDep, SessionDep
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
-from app.services.auth import login_account, register_account
+from app.services.auth import login_account, refresh_token_service, register_account
 
 auth_router = APIRouter(tags=["auth"])
 
@@ -20,26 +28,67 @@ async def register(session: SessionDep, payload: UserCreate) -> User:
 
 @auth_router.post("/login", status_code=status.HTTP_200_OK, response_model=UserPublic)
 async def login(
+    request: Request,
     response: Response,
     session: SessionDep,
     payload: UserLogin,
     settings: GetSettingsDep,
 ) -> User:
-    user, token = await login_account(
-        session, payload, settings.JWT_ACCESS_TOKEN_LIFETIME, settings.JWT_SECRET
+    client = request.client
+    ip = None
+    if client is not None:
+        ip = client.host
+    user_agent = request.headers.get("User-Agent")
+    user, access_token, refresh_token = await login_account(
+        session,
+        payload,
+        settings.JWT_ACCESS_TOKEN_LIFETIME,
+        settings.JWT_SECRET,
+        ip,
+        user_agent,
     )
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
-        value=token,
+        value=access_token,
         max_age=settings.JWT_ACCESS_TOKEN_LIFETIME
         * 60,  # max_age parameter in seconds, our env in /
         # minutes therefore * 60 to get seconds
-        **AUTH_COOKIE_OPTIONS,
+        **ACCESS_COOKIE_OPTIONS,
+    )
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        max_age=(round(SESSION_ABSOLUTE_LIFETIME.total_seconds())),
+        **REFRESH_COOKIE_OPTIONS,
     )
     return user
 
 
+@auth_router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
+async def refresh(
+    response: Response,
+    session: SessionDep,
+    settings: GetSettingsDep,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+) -> None:
+    tokens = await refresh_token_service(session, refresh_token, settings)
+    expiry, refresh_tok, access_tok, now = tokens
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=access_tok,
+        max_age=settings.JWT_ACCESS_TOKEN_LIFETIME * 60,
+        **ACCESS_COOKIE_OPTIONS,
+    )
+    second_max_age = round((expiry - now).total_seconds())
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_tok,
+        max_age=second_max_age,
+        **REFRESH_COOKIE_OPTIONS,
+    )
+
+
 @auth_router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(response: Response) -> dict[str, str]:
-    response.delete_cookie(key=ACCESS_COOKIE_NAME, **AUTH_COOKIE_OPTIONS)
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, **ACCESS_COOKIE_OPTIONS)
     return {"detail": "Successfully logged out"}
