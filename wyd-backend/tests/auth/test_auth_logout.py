@@ -1,7 +1,13 @@
 from http.cookies import SimpleCookie
+from secrets import token_urlsafe
 
-from app.core.constants import ACCESS_COOKIE_NAME
-from tests.helpers import LoginUser
+from pytest import mark
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.constants import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
+from app.models.session import TokenSession
+from tests.helpers import ClientFactory, LoginUser
 
 
 async def test_auth_logout_happy_path(login: LoginUser) -> None:
@@ -35,3 +41,82 @@ async def test_auth_logout_cookie_cleared_with_same_flags(login: LoginUser) -> N
     assert access_cookie["samesite"] == "strict"
     assert access_cookie["path"] == "/"
     assert access_cookie["domain"] == ""
+
+
+async def test_auth_logout_replay_cookies(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+    user = await login(username="vojta123", email="vojta123@email.com")
+    client = create_client()
+    refresh_token = user.client.cookies.get(name=REFRESH_COOKIE_NAME)
+    access_token = user.client.cookies.get(name=ACCESS_COOKIE_NAME)
+    assert refresh_token is not None and access_token is not None
+    logout = await user.client.post("/v1/auth/logout")
+    assert logout.status_code == 200
+
+    client.cookies.set(name=ACCESS_COOKIE_NAME, value=access_token)
+
+    me = await client.get("/v1/users/me")
+    assert me.status_code == 401
+
+    client.cookies.set(name=REFRESH_COOKIE_NAME, value=refresh_token)
+
+    refresh = await client.post("/v1/auth/refresh")
+    assert refresh.status_code == 401
+
+
+async def test_auth_logout_refresh_cookie_cleared_with_same_flags(
+    login: LoginUser,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    response = await user.client.post("/v1/auth/logout")
+    assert response.status_code == 200
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+
+    assert REFRESH_COOKIE_NAME in cookie
+    refresh_cookie = cookie[REFRESH_COOKIE_NAME]
+    assert refresh_cookie.value == ""
+    assert refresh_cookie["max-age"] == "0"
+    # same rule as above: the deleting Set-Cookie must match the original's
+    # Path, or the browser keeps the old refresh token
+    assert refresh_cookie["secure"] is True
+    assert refresh_cookie["httponly"] is True
+    assert refresh_cookie["samesite"] == "strict"
+    assert refresh_cookie["path"] == "/v1/auth"
+    assert refresh_cookie["domain"] == ""
+
+
+@mark.parametrize("refresh_cookie", [None, "unknown"], ids=["missing", "unknown"])
+async def test_auth_logout_without_valid_refresh_cookie_still_clears_cookies(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    refresh_cookie: str | None,
+) -> None:
+    # Someone else's live session exists, so "nothing was revoked" means
+    # something: a logout that revoked the wrong row would show up here.
+    bystander = await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    if refresh_cookie == "unknown":
+        client.cookies.set(name=REFRESH_COOKIE_NAME, value=token_urlsafe(32))
+
+    response = await client.post("/v1/auth/logout")
+    assert response.status_code == 200
+    assert response.json() == {"detail": "Successfully logged out"}
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+    assert cookie[ACCESS_COOKIE_NAME]["max-age"] == "0"
+    assert cookie[REFRESH_COOKIE_NAME]["max-age"] == "0"
+
+    revoked = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(TokenSession.user_id == bystander.id)
+        )
+    ).scalar_one()
+    assert revoked is None

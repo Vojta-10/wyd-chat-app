@@ -32,9 +32,7 @@ async def test_auth_refresh_token_reuse_revokes_session(
         .where(RefreshToken.token_hash == hash_refresh_token(reuse_token))
         .values(replaced_at=(datetime.now(UTC) - timedelta(days=1)))
     )
-    client.cookies.set(
-        name=REFRESH_COOKIE_NAME, value=reuse_token, path="/v1/auth/refresh"
-    )
+    client.cookies.set(name=REFRESH_COOKIE_NAME, value=reuse_token, path="/v1/auth")
     reuse_refresh = await client.post("/v1/auth/refresh")
     assert reuse_refresh.status_code == 401
 
@@ -142,7 +140,7 @@ async def test_auth_refresh_token_unknown_token_401(
     await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
     client.cookies.set(
-        name=REFRESH_COOKIE_NAME, value=token_urlsafe(32), path="/v1/auth/refresh"
+        name=REFRESH_COOKIE_NAME, value=token_urlsafe(32), path="/v1/auth"
     )
 
     response = await client.post("/v1/auth/refresh")
