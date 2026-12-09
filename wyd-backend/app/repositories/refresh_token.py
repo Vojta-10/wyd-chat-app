@@ -23,12 +23,12 @@ async def get_session_from_refresh_token(
     return token_session
 
 
-async def revoke_refresh_token_session(
+async def revoke_refresh_token_session_commits(
     session: AsyncSession, session_id: UUID, now: datetime
 ) -> None:
     await session.execute(
         update(TokenSession)
-        .where(TokenSession.family_id == session_id)
+        .where(TokenSession.family_id == session_id, TokenSession.revoked_at.is_(None))
         .values(revoked_at=now)
     )
     await session.commit()

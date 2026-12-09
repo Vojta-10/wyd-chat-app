@@ -28,7 +28,7 @@ from app.models.user import User
 from app.repositories.refresh_token import (
     get_session_from_refresh_token,
     insert_new_refresh_token,
-    revoke_refresh_token_session,
+    revoke_refresh_token_session_commits,
     update_replaced_at_refresh_token,
     update_slide_timeout_deadline,
 )
@@ -150,7 +150,9 @@ async def refresh_token_service(
     if replaced_at is not None and replaced_at < now - timedelta(
         seconds=refresh_token_grace_window
     ):
-        await revoke_refresh_token_session(session, token_session.family_id, now)
+        await revoke_refresh_token_session_commits(
+            session, token_session.family_id, now
+        )
         raise InvalidToken()
     rows = await update_replaced_at_refresh_token(session, hashed_token, now)
     if rows is None:
@@ -169,3 +171,19 @@ async def refresh_token_service(
         session_id=token_session.family_id,
     )
     return (token_session.absolute_expiry, new_refresh_token, new_access_token, now)
+
+
+async def revoke_session(
+    session: AsyncSession, token: str | None, settings: Settings
+) -> None:
+    if token is None:
+        return
+    token_session = await get_session_from_refresh_token(
+        session, hash_refresh_token(token)
+    )
+    if token_session is None:
+        return
+    _, sess = token_session
+
+    now = datetime.now(UTC)
+    await revoke_refresh_token_session_commits(session, sess.family_id, now)

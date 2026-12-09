@@ -37,5 +37,5 @@ REFRESH_COOKIE_OPTIONS: Final[CookieOptions] = {
     "secure": True,
     "httponly": True,
     "samesite": "strict",
-    "path": "/v1/auth/refresh",
+    "path": "/v1/auth",
 }

@@ -12,7 +12,12 @@ from app.core.constants import (
 from app.dependencies import GetSettingsDep, SessionDep
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
-from app.services.auth import login_account, refresh_token_service, register_account
+from app.services.auth import (
+    login_account,
+    refresh_token_service,
+    register_account,
+    revoke_session,
+)
 
 auth_router = APIRouter(tags=["auth"])
 
@@ -89,6 +94,13 @@ async def refresh(
 
 
 @auth_router.post("/logout", status_code=status.HTTP_200_OK)
-async def logout(response: Response) -> dict[str, str]:
+async def logout(
+    response: Response,
+    session: SessionDep,
+    settings: GetSettingsDep,
+    token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+) -> dict[str, str]:
     response.delete_cookie(key=ACCESS_COOKIE_NAME, **ACCESS_COOKIE_OPTIONS)
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, **REFRESH_COOKIE_OPTIONS)
+    await revoke_session(session, token, settings)
     return {"detail": "Successfully logged out"}

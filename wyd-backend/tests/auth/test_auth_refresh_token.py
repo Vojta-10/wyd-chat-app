@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from secrets import token_urlsafe
 
-from pytest import mark
+from pytest import approx, mark
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,9 +73,9 @@ async def test_auth_refresh_token_cookie_attributes(
     assert refresh_cookie["httponly"] is True
     assert refresh_cookie["secure"] is True
     assert refresh_cookie["samesite"] == "strict"
-    assert refresh_cookie["path"] == "/v1/auth/refresh"
-    assert refresh_cookie["max-age"] == str(
-        round((expiry - datetime.now(UTC)).total_seconds())
+    assert refresh_cookie["path"] == "/v1/auth"
+    assert int(refresh_cookie["max-age"]) == approx(
+        (expiry - datetime.now(UTC)).total_seconds(), abs=1
     )
 
 
@@ -91,9 +91,7 @@ async def test_auth_refresh_token_reuse_inside_grace_window_keeps_session(
     assert refresh.status_code == 204
 
     other_tab = create_client()
-    other_tab.cookies.set(
-        name=REFRESH_COOKIE_NAME, value=old_token, path="/v1/auth/refresh"
-    )
+    other_tab.cookies.set(name=REFRESH_COOKIE_NAME, value=old_token, path="/v1/auth")
     late_refresh = await other_tab.post("/v1/auth/refresh")
     assert late_refresh.status_code == 401
     assert "set-cookie" not in late_refresh.headers

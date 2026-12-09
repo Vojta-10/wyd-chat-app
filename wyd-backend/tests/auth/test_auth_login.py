@@ -130,7 +130,7 @@ async def test_auth_login_refresh_cookie_flags(
     assert refresh_cookie["samesite"] == "strict"
     assert refresh_cookie["secure"] is True
     assert refresh_cookie["httponly"] is True
-    assert refresh_cookie["path"] == "/v1/auth/refresh"
+    assert refresh_cookie["path"] == "/v1/auth"
     assert refresh_cookie["domain"] == ""
     assert refresh_cookie["max-age"] == str(
         round(SESSION_ABSOLUTE_LIFETIME.total_seconds())
