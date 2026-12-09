@@ -6,7 +6,12 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.constants import ACCESS_COOKIE_NAME, DUMMY_HASH_PASSWORD
+from app.core.constants import (
+    ACCESS_COOKIE_NAME,
+    DUMMY_HASH_PASSWORD,
+    REFRESH_COOKIE_NAME,
+    SESSION_ABSOLUTE_LIFETIME,
+)
 from app.core.security import ph
 from app.models.user import User
 from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
@@ -101,6 +106,34 @@ async def test_auth_login_cookie_flags(
     assert access_cookie["domain"] == ""
     assert access_cookie["max-age"] == str(
         get_settings().JWT_ACCESS_TOKEN_LIFETIME * 60
+    )
+
+
+async def test_auth_login_refresh_cookie_flags(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+    await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+
+    assert REFRESH_COOKIE_NAME in cookie
+    refresh_cookie = cookie[REFRESH_COOKIE_NAME]
+    assert refresh_cookie["samesite"] == "strict"
+    assert refresh_cookie["secure"] is True
+    assert refresh_cookie["httponly"] is True
+    assert refresh_cookie["path"] == "/v1/auth/refresh"
+    assert refresh_cookie["domain"] == ""
+    assert refresh_cookie["max-age"] == str(
+        round(SESSION_ABSOLUTE_LIFETIME.total_seconds())
     )
 
 

@@ -134,7 +134,7 @@ async def refresh_token_service(
     user_id = token_session.user_id
     user = await get_user_by_id(session, user_id)
     if user is None or not user.is_active:
-        raise InvalidToken()
+        raise InactiveAccount()
     now = datetime.now(UTC)
     if (
         token_session.revoked_at is not None
