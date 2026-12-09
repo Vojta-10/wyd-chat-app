@@ -12,8 +12,9 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["dev", "prod"]
     CORS_ORIGINS: list[str]
     JWT_SECRET: SecretStr = Field(min_length=43)
-    JWT_ACCESS_TOKEN_LIFETIME: int = Field(ge=10, le=60)
+    JWT_ACCESS_TOKEN_LIFETIME: int = Field(ge=5, le=15)
     TLS: bool = True
+    REFRESH_TOKEN_GRACE_WINDOW: int = Field(ge=3, le=30)
     model_config = SettingsConfigDict(
         env_file=f"{Path(__file__).parents[2]}/.env", extra="ignore"
     )

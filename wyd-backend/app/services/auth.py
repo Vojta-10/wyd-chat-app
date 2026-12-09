@@ -1,7 +1,15 @@
+from datetime import UTC, datetime, timedelta
+
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import DUMMY_HASH_PASSWORD
+from app.core.config import Settings
+from app.core.constants import (
+    DUMMY_HASH_PASSWORD,
+    SESSION_ABSOLUTE_LIFETIME,
+    SESSION_IDLE_TIMEOUT,
+    USER_AGENT_MAX_LENGTH,
+)
 from app.core.exceptions import (
     InactiveAccount,
     InvalidCredentials,
@@ -9,12 +17,25 @@ from app.core.exceptions import (
 )
 from app.core.security import (
     create_access_token,
+    create_refresh_token,
     decode_access_token,
     hash_password,
+    hash_refresh_token,
     needs_rehash,
     verify_password,
 )
 from app.models.user import User
+from app.repositories.refresh_token import (
+    get_session_from_refresh_token,
+    insert_new_refresh_token,
+    revoke_refresh_token_session_commits,
+    update_replaced_at_refresh_token,
+    update_slide_timeout_deadline,
+)
+from app.repositories.token_session import (
+    check_token_session_active,
+    create_new_token_session,
+)
 from app.repositories.user import (
     create_user,
     get_user_by_email,
@@ -39,7 +60,9 @@ async def login_account(
     payload: UserLogin,
     jwt_token_lifetime: int,
     jwt_secret: SecretStr,
-) -> tuple[User, str]:
+    ip: str | None,
+    user_agent: str | None,
+) -> tuple[User, str, str]:
     user = await get_user_by_email(session, payload.email)
 
     if user is None:
@@ -58,20 +81,107 @@ async def login_account(
         new_hash: str = await hash_password(payload.password.get_secret_value())
         await update_user_hash(session, user, new_hash)
 
-    token = create_access_token(str(user.id), jwt_token_lifetime, jwt_secret)
+    now = datetime.now(UTC)
+    truncated_user_agent = user_agent
+    if truncated_user_agent is not None:
+        truncated_user_agent = truncated_user_agent[:USER_AGENT_MAX_LENGTH]
+    session_id = await create_new_token_session(
+        session,
+        user.id,
+        ip,
+        truncated_user_agent,
+        now + SESSION_IDLE_TIMEOUT,
+        now + SESSION_ABSOLUTE_LIFETIME,
+    )
+    raw_refresh_token = create_refresh_token()
+    hashed_token = hash_refresh_token(raw_refresh_token)
+    await insert_new_refresh_token(session, session_id, hashed_token)
+    access_token = create_access_token(
+        str(user.id), jwt_token_lifetime, jwt_secret, session_id
+    )
 
-    return user, token
+    return user, access_token, raw_refresh_token
 
 
 async def get_user_from_access_token(
     session: AsyncSession, token: str, jwt_secret: SecretStr
 ) -> User:
-    user_id = decode_access_token(token=token, jwt_secret=jwt_secret)
+    user_id, session_id = decode_access_token(token=token, jwt_secret=jwt_secret)
     user = await get_user_by_id(session, user_id)
     if user is None:
         raise InvalidToken()
 
     if not user.is_active:
         raise InactiveAccount()
+    now = datetime.now(UTC)
+    token_session = await check_token_session_active(session, session_id, now)
+    if token_session is None:
+        raise InvalidToken()
 
     return user
+
+
+async def refresh_token_service(
+    session: AsyncSession, refresh_token: str | None, settings: Settings
+) -> tuple[datetime, str, str, datetime]:
+    if refresh_token is None:
+        raise InvalidToken()
+    hashed_token = hash_refresh_token(refresh_token)
+    row = await get_session_from_refresh_token(session, hashed_token)
+    if row is None:
+        raise InvalidToken()
+    replaced_at, token_session = row
+    user_id = token_session.user_id
+    user = await get_user_by_id(session, user_id)
+    if user is None or not user.is_active:
+        raise InactiveAccount()
+    now = datetime.now(UTC)
+    if (
+        token_session.revoked_at is not None
+        or token_session.absolute_expiry < now
+        or token_session.slide_timeout_deadline < now
+    ):
+        raise InvalidToken()
+    refresh_token_grace_window = settings.REFRESH_TOKEN_GRACE_WINDOW
+    if replaced_at is not None and replaced_at >= now - timedelta(
+        seconds=refresh_token_grace_window
+    ):
+        raise InvalidToken()
+    if replaced_at is not None and replaced_at < now - timedelta(
+        seconds=refresh_token_grace_window
+    ):
+        await revoke_refresh_token_session_commits(
+            session, token_session.family_id, now
+        )
+        raise InvalidToken()
+    rows = await update_replaced_at_refresh_token(session, hashed_token, now)
+    if rows is None:
+        raise InvalidToken()
+    new_refresh_token = create_refresh_token()
+    await insert_new_refresh_token(
+        session, token_session.family_id, hash_refresh_token(new_refresh_token)
+    )
+    await update_slide_timeout_deadline(
+        session, token_session.family_id, now + SESSION_IDLE_TIMEOUT
+    )
+    new_access_token = create_access_token(
+        user_id=str(token_session.user_id),
+        jwt_access_token_lifetime=settings.JWT_ACCESS_TOKEN_LIFETIME,
+        jwt_secret=settings.JWT_SECRET,
+        session_id=token_session.family_id,
+    )
+    return (token_session.absolute_expiry, new_refresh_token, new_access_token, now)
+
+
+async def revoke_session(session: AsyncSession, token: str | None) -> None:
+    if token is None:
+        return
+    token_session = await get_session_from_refresh_token(
+        session, hash_refresh_token(token)
+    )
+    if token_session is None:
+        return
+    _, sess = token_session
+
+    now = datetime.now(UTC)
+    await revoke_refresh_token_session_commits(session, sess.family_id, now)
