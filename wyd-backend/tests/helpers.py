@@ -10,9 +10,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
-from app.core.constants import ACCESS_TOKEN_AUDIENCE, ISSUER
+from app.core.constants import (
+    ACCESS_TOKEN_AUDIENCE,
+    ISSUER,
+    SESSION_ABSOLUTE_LIFETIME,
+    SESSION_IDLE_TIMEOUT,
+)
 from app.core.security import JWT_ENCODING_ALGORITHM
 from app.models.post_like import PostLike
+from app.models.session import TokenSession
 from app.models.user_block import UserBlock
 from app.schemas.post import PostPublic
 
@@ -51,9 +57,32 @@ async def get_block_rows(session: AsyncSession) -> Sequence[tuple[UUID, UUID]]:
     ).all()
 
 
+async def create_token_session(
+    session: AsyncSession, user_id: UUID, **overrides: Any
+) -> str:
+    """Insert an active session row for user_id and return its id as a string.
+
+    Inserted directly, not through /login, so it also works for users that
+    can't log in (inactive). overrides replace any column, e.g. revoked_at.
+    """
+    now = datetime.now(UTC)
+    token_session = TokenSession(
+        **{
+            "user_id": user_id,
+            "slide_timeout_deadline": now + SESSION_IDLE_TIMEOUT,
+            "absolute_expiry": now + SESSION_ABSOLUTE_LIFETIME,
+            **overrides,
+        }
+    )
+    session.add(token_session)
+    await session.flush()
+    return str(token_session.family_id)
+
+
 def create_access_token_test_tool(
     *,
     user_id: str,
+    sid: str,
     iss: str = ISSUER,
     aud: str = ACCESS_TOKEN_AUDIENCE,
     iat: datetime | None = None,
@@ -84,6 +113,7 @@ def create_access_token_test_tool(
         "iat": iat,
         "exp": exp,
         "jti": jti,
+        "sid": sid,
     }
     for attr in claims_to_delete:
         jwt_body.pop(attr)

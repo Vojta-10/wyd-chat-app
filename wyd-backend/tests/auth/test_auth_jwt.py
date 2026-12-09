@@ -18,17 +18,20 @@ from tests.helpers import (
     LoginUser,
     UserResponse,
     create_access_token_test_tool,
+    create_token_session,
 )
 
 
 async def test_auth_jwt_happy_path(
-    create_client: ClientFactory, login: LoginUser
+    create_client: ClientFactory, login: LoginUser, session: AsyncSession
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
 
+    sid = await create_token_session(session, user.id)
     forged_token = create_access_token_test_tool(
         user_id=str(user.id),
+        sid=sid,
     )
 
     client.cookies.set(ACCESS_COOKIE_NAME, forged_token)
@@ -38,13 +41,15 @@ async def test_auth_jwt_happy_path(
 
 
 async def test_auth_jwt_bad_signature(
-    login: LoginUser, create_client: ClientFactory
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
 
+    sid = await create_token_session(session, user.id)
     forged_token = create_access_token_test_tool(
         user_id=str(user.id),
+        sid=sid,
         jwt_secret="random-wrong-signature123321123321",
     )
     client.cookies.set(ACCESS_COOKIE_NAME, value=forged_token)
@@ -53,12 +58,16 @@ async def test_auth_jwt_bad_signature(
     assert response.json()["detail"] == "Invalid token"
 
 
-async def test_auth_jwt_expired(login: LoginUser, create_client: ClientFactory) -> None:
+async def test_auth_jwt_expired(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
 
+    sid = await create_token_session(session, user.id)
     forged_token = create_access_token_test_tool(
         user_id=str(user.id),
+        sid=sid,
         exp=datetime.now(UTC) - timedelta(minutes=10),
     )
     client.cookies.set(ACCESS_COOKIE_NAME, value=forged_token)
@@ -68,13 +77,15 @@ async def test_auth_jwt_expired(login: LoginUser, create_client: ClientFactory) 
 
 
 async def test_auth_jwt_alg_none(
-    login: LoginUser, create_client: ClientFactory
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
 
+    sid = await create_token_session(session, user.id)
     forged_token = create_access_token_test_tool(
         user_id=str(user.id),
+        sid=sid,
         jwt_encoding_algorithm="none",
     )
     client.cookies.set(ACCESS_COOKIE_NAME, value=forged_token)
@@ -83,25 +94,29 @@ async def test_auth_jwt_alg_none(
     assert response.json()["detail"] == "Invalid token"
 
 
-# Each row turns a real, existing user id into a token with exactly one defect,
-# so the defect is the only possible reason for a rejection.
-type TokenFactory = Callable[[str], str]
+# Each row turns a real, existing user id and an active session id into a token
+# with exactly one defect, so the defect is the only possible reason for a
+# rejection.
+type TokenFactory = Callable[[str, str], str]
 
 
 def _forge(**overrides: Any) -> TokenFactory:
-    def _make(user_id: str) -> str:
-        return create_access_token_test_tool(**{"user_id": user_id, **overrides})
+    def _make(user_id: str, sid: str) -> str:
+        return create_access_token_test_tool(
+            **{"user_id": user_id, "sid": sid, **overrides}
+        )
 
     return _make
 
 
 TOKEN_DEFECTS = [
-    param(lambda _: "not-a-jwt", id="garbage"),
+    param(lambda _, __: "not-a-jwt", id="garbage"),
     param(_forge(jwt_secret="random-wrong-signature123321123321"), id="bad-signature"),
     # a lambda, so now() runs per test, not once at import
     param(
-        lambda user_id: create_access_token_test_tool(
+        lambda user_id, sid: create_access_token_test_tool(
             user_id=user_id,
+            sid=sid,
             iat=datetime.now(UTC) - timedelta(minutes=20),
             exp=datetime.now(UTC) - timedelta(minutes=10),
         ),
@@ -119,21 +134,32 @@ TOKEN_DEFECTS = [
     param(_forge(aud="refresh_token"), id="wrong-aud"),
     *[
         param(_forge(claims_to_delete=[claim]), id=f"missing-{claim}")
-        for claim in ("exp", "iat", "iss", "aud", "sub", "jti")
+        for claim in ("exp", "iat", "iss", "aud", "sub", "jti", "sid")
     ],
     param(
-        lambda _: create_access_token_test_tool(user_id="not-a-uuid"), id="sub-not-uuid"
+        lambda _, sid: create_access_token_test_tool(user_id="not-a-uuid", sid=sid),
+        id="sub-not-uuid",
+    ),
+    param(
+        lambda user_id, _: create_access_token_test_tool(
+            user_id=user_id, sid="not-a-uuid"
+        ),
+        id="sid-not-uuid",
     ),
 ]
 
 
 @mark.parametrize("make_token", TOKEN_DEFECTS)
 async def test_auth_jwt_defective_token_401(
-    login: LoginUser, create_client: ClientFactory, make_token: TokenFactory
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    make_token: TokenFactory,
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
+    sid = await create_token_session(session, user.id)
     client = create_client()
-    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(user.id)))
+    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(user.id), sid))
 
     response = await client.get("/v1/users/me")
     assert response.status_code == 401
@@ -145,8 +171,9 @@ async def test_auth_jwt_deleted_user_401(
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
+    sid = await create_token_session(session, user.id)
     client.cookies.set(
-        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id), sid=sid)
     )
     await session.execute(delete(User).where(User.id == user.id))
 
@@ -160,8 +187,9 @@ async def test_auth_jwt_inactive_user_403(
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
+    sid = await create_token_session(session, user.id)
     client.cookies.set(
-        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id), sid=sid)
     )
     await session.execute(
         update(User).where(User.id == user.id).values(is_active=False)
@@ -200,11 +228,15 @@ async def _anonymous_feed(client: AsyncClient) -> Any:
 
 @mark.parametrize("make_token", TOKEN_DEFECTS)
 async def test_auth_optional_defective_token_is_anonymous(
-    login: LoginUser, create_client: ClientFactory, make_token: TokenFactory
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    make_token: TokenFactory,
 ) -> None:
     viewer = await _feed_setup(login)
+    sid = await create_token_session(session, viewer.id)
     client = create_client()
-    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(viewer.id)))
+    client.cookies.set(ACCESS_COOKIE_NAME, make_token(str(viewer.id), sid))
 
     response = await client.get("/v1/posts/")
     assert response.status_code == 200
@@ -221,8 +253,10 @@ async def test_auth_optional_valid_token_unusable_user_is_anonymous(
 ) -> None:
     viewer = await _feed_setup(login)
     client = create_client()
+    sid = await create_token_session(session, viewer.id)
     client.cookies.set(
-        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(viewer.id))
+        ACCESS_COOKIE_NAME,
+        create_access_token_test_tool(user_id=str(viewer.id), sid=sid),
     )
     if viewer_state == "deleted":
         await session.execute(delete(User).where(User.id == viewer.id))
@@ -257,8 +291,9 @@ async def test_auth_jwt_inactive_user_403_on_write_routes(
     user = await login(username="vojta123", email="vojta123@example.com")
     await login(username="target123", email="target123@example.com")
     client = create_client()
+    sid = await create_token_session(session, user.id)
     client.cookies.set(
-        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id))
+        ACCESS_COOKIE_NAME, create_access_token_test_tool(user_id=str(user.id), sid=sid)
     )
     await session.execute(
         update(User).where(User.id == user.id).values(is_active=False)
@@ -278,7 +313,7 @@ async def test_auth_jwt_lifetime_jti_uniqueness(
             jwt=jwt_token,
             key=settings.JWT_SECRET.get_secret_value(),
             options={
-                "require": ["exp", "iss", "sub", "iat", "jti"],
+                "require": ["exp", "iss", "sub", "iat", "jti", "sid"],
             },
             issuer=ISSUER,
             audience=ACCESS_TOKEN_AUDIENCE,
