@@ -9,11 +9,12 @@ from app.core.constants import (
     REFRESH_COOKIE_OPTIONS,
     SESSION_ABSOLUTE_LIFETIME,
 )
-from app.dependencies import GetSettingsDep, SessionDep
+from app.dependencies import GetCurrentUserDep, GetSettingsDep, SessionDep
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
 from app.services.auth import (
     login_account,
+    logout_all_devices_revoke_sessions,
     refresh_token_service,
     register_account,
     revoke_session,
@@ -103,3 +104,15 @@ async def logout(
     response.delete_cookie(key=REFRESH_COOKIE_NAME, **REFRESH_COOKIE_OPTIONS)
     await revoke_session(session, token)
     return {"detail": "Successfully logged out"}
+
+
+@auth_router.post("/logout/all", status_code=status.HTTP_200_OK)
+async def logout_all_devices(
+    response: Response,
+    session: SessionDep,
+    user: GetCurrentUserDep,
+) -> dict[str, str]:
+    await logout_all_devices_revoke_sessions(session, user)
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, **ACCESS_COOKIE_OPTIONS)
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, **REFRESH_COOKIE_OPTIONS)
+    return {"detail": "Successfully logged out on all devices"}
