@@ -43,6 +43,7 @@ async def login(
     session: SessionDep,
     payload: UserLogin,
     settings: GetSettingsDep,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> User:
     client = request.client
     ip = None
@@ -56,6 +57,7 @@ async def login(
         settings.JWT_SECRET,
         ip,
         user_agent,
+        refresh_token,
     )
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
