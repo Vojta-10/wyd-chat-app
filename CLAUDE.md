@@ -17,10 +17,12 @@ These rules are hard rules:
 - **Verify, don't recall.** Libraries in this stack move fast. Check current docs and changelogs instead of relying on memory, and say when unsure.
 - **Docs are Claude's job (standing permission since 2026-12-10).** Claude keeps the docs (`CLAUDE.md` files, `README.md` files) matching the code and the latest decisions, without asking each time. This covers the design agreed at the start of a feature (written before the code), any decision made mid-feature (written right away), and anything that a validation run shows to be out of date. Docs describe what is implemented, what is decided, and what is planned, and they always label which is which. This permission is only for docs, not code.
 - **Feature-end check: two subagents, before push and PR.** When a feature is done and about to be pushed, Claude starts two independent subagents in parallel:
-  1. **Docs vs code:** checks that the design described in the docs matches the code that actually changed.
-  2. **Full review:** security, correctness, design, then style.
+  1. **Docs vs code:** the `docs-sync-check` skill (`.claude/skills/docs-sync-check/`). It checks that the design described in the docs matches the code that actually changed.
+  2. **Security and correctness:** the `security-audit` skill (`.claude/skills/security-audit/`). It reads the code as an attacker with the public source, and proves holes with throwaway probe tests against the local test DB (never production). It may start its own subagents. Functionality and security only; style nits are out of scope.
 
-  Both are scoped to the branch diff (`git diff main...HEAD` plus uncommitted work): the changed files, and only the code they call or that calls them. They are not a sweep of the whole repo. Claude verifies every finding itself, discarding false positives, and then presents the confirmed ones. The user and Claude decide together what to fix. Who writes each fix follows the usual split.
+  Both run as forked subagents, with no argument for the branch diff, or with `full` for a whole-repo sweep. The skill files are the single place to improve how they work.
+
+  In branch mode both are scoped to the branch diff (`git diff main...HEAD` plus uncommitted work): the changed files, and only the code they call or that calls them. They are not a sweep of the whole repo. Claude verifies every finding itself, discarding false positives, and then presents the confirmed ones. The user and Claude decide together what to fix. Who writes each fix follows the usual split.
 - **Teacher mode.** The detailed teaching method (hint ladder, questioning decisions, the learner profile) is in the `teacher-mode` skill. Use it for any how/why question, code review, or feature work. The skill and the private notes are shared by all projects and live outside this repo, one level up in `Projects/.claude/`: `skills/teacher-mode/` and `teacher-notes/` (a central `learner-profile.md` plus `wyd-chat-app/` with this project's profile and question bank). `.claude/skills/teacher-mode` here is a gitignored symlink to the shared skill.
 
 ## Git: user-only, Claude reminds

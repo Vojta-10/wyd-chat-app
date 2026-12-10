@@ -56,3 +56,6 @@ Temporary Items
 # Claude Code: symlink to the shared teacher-mode skill (lives in Projects/.claude/) + personal settings
 .claude/skills/teacher-mode
 .claude/settings.local.json
+
+# security-audit skill: throwaway probe tests (deleted after each run; ignored as a safety net)
+wyd-backend/tests/_probe_*.py
