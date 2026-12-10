@@ -148,7 +148,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
     - **Frontend (F1):** a 401 from `/refresh` → retry the original request once with the cookies now in the jar. Only a second failure means "log in again".
     - **Open, not decided:** should login revoke the session this browser had before? It must be only *this browser's* old session, never all of the user's sessions, or logging in on a phone would log out the laptop. Catch: the refresh cookie is path-scoped to `/refresh`, so `/login` never receives it. The (possibly expired) access cookie's `sid` could identify that session.
 - **Lifetimes:** a **30-day absolute cap** fixed at login (a sliding-only lifetime would let a thief who keeps rotating stay in forever) **plus a sliding idle timeout of 7 days** (`SESSION_IDLE_TIMEOUT`; every `/refresh` moves `slide_timeout_deadline` to now + 7 days). Either one ending → log in again.
-- **Revocation triggers:** logout (this session), "log out all devices" (all of the user's sessions), revoking one device from the **sessions list**, password change (all sessions), and reuse detection (automatic).
+- **Revocation triggers:** logout (this session), "log out all devices" (all of the user's sessions), revoking one device from the **sessions list**, password change (all sessions; **deferred to M5**, see the H1 list), and reuse detection (automatic).
 - **Sessions list:** one line per device ("Chrome on macOS, last used 2 h ago"), so a user can spot a device they don't know and revoke only that one. `user_agent` and `ip` are for display and audit only, never for enforcement. Revoking on an IP change would log out every phone that switches from Wi-Fi to mobile data, and today the client controls the IP the server sees anyway (the XFF issue).
 - **Cleanup (job in M6/M7; README known gap until then):** a *replaced* row must stay until its session's deadlines (`absolute_expiry` / `slide_timeout_deadline`) have passed; there's no per-token expiry. If it's deleted earlier, a reused stolen token looks "unknown" instead of "reused", the family isn't revoked, and the thief keeps the newer token. Rows of *revoked* or expired sessions can go. For a very large table, look at time-based partitioning in Postgres (M7).
 
@@ -237,6 +237,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 3. **Auth hardening:**
    - a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - a sessions list and "log out all devices"
+   - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
    - CSRF
    - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy
    - security headers, TrustedHost, and a body size limit
@@ -278,7 +279,7 @@ Moved up from post-MVP on 2026-12-07.
 - **Load test again** and compare against the baseline.
 
 ### Post-MVP (after RP and M7; not scheduled yet, order is flexible)
-- **M5: Advanced auth:** TOTP 2FA + backup codes + step-up auth; OAuth with GitHub and Google.
+- **M5: Advanced auth:** TOTP 2FA + backup codes + step-up auth; OAuth with GitHub and Google. Also (moved here from H1 on 2026-12-10): **password change** (re-authenticate with the current password, revoke all sessions, email notification), **password reset** by email (single-use, expiring token), and **email verification** on register.
 - **M6: Polish and observability:** typing indicators, read receipts, unread counts, presence, notifications; structlog JSON logs, request IDs, OpenTelemetry, audit log; a multi-stage non-root Dockerfile.
 - **M8 (optional, at the very end, or saved for the next project): Cloud fundamentals.** WYD stays on Railway. Once the app is finished, learn the basics of one big cloud (AWS, Azure or Google Cloud) and try deploying WYD there: IAM and least privilege, networking (VPC, security groups), a container service (e.g. AWS ECS/App Runner, Azure Container Apps, Google Cloud Run), managed secrets, and billing alerts set up *before* anything else. The user decides at the end whether to do this here or in the next project.
 
