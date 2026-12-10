@@ -3,8 +3,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import SessionNotFoundError
 from app.models.user import User
-from app.repositories.token_session import get_all_users_active_sessions
+from app.repositories.token_session import (
+    get_all_users_active_sessions,
+    revoke_token_session,
+)
 from app.schemas.session import SessionPublic
 
 
@@ -27,3 +31,12 @@ async def get_users_sessions_service(
         )
         formatted_sessions_list.append(formatted_response)
     return formatted_sessions_list
+
+
+async def revoke_session_by_session_id(
+    session: AsyncSession, user: User, session_id: UUID
+) -> None:
+    now = datetime.now(UTC)
+    token_session = await revoke_token_session(session, session_id, user.id, now)
+    if token_session is None:
+        raise SessionNotFoundError()

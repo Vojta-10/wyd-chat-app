@@ -14,6 +14,7 @@ from app.core.exceptions import (
     InvalidToken,
     PostForbiddenToAccess,
     PostNotFound,
+    SessionNotFoundError,
     UsernameTaken,
     UserNotFound,
     block_self_error_handler,
@@ -23,6 +24,7 @@ from app.core.exceptions import (
     invalid_token_handler,
     post_forbidden_to_access_handler,
     post_not_found_handler,
+    session_not_found_error_handler,
     user_not_found_handler,
     username_taken_handler,
 )
@@ -59,6 +61,7 @@ app.add_exception_handler(UserNotFound, user_not_found_handler)
 app.add_exception_handler(PostNotFound, post_not_found_handler)
 app.add_exception_handler(PostForbiddenToAccess, post_forbidden_to_access_handler)
 app.add_exception_handler(BlockSelfError, block_self_error_handler)
+app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
 
 
 @app.get("/")

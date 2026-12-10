@@ -72,3 +72,20 @@ async def revoke_users_every_session(
         .where(TokenSession.user_id == user_id, TokenSession.revoked_at.is_(None))
         .values(revoked_at=now)
     )
+
+
+async def revoke_token_session(
+    session: AsyncSession, session_id: UUID, user_id: UUID, now: datetime
+) -> TokenSession | None:
+    return (
+        await session.execute(
+            update(TokenSession)
+            .where(
+                TokenSession.family_id == session_id,
+                TokenSession.revoked_at.is_(None),
+                TokenSession.user_id == user_id,
+            )
+            .values(revoked_at=now)
+            .returning(TokenSession)
+        )
+    ).scalar_one_or_none()
