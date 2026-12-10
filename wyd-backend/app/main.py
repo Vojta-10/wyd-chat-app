@@ -14,6 +14,7 @@ from app.core.exceptions import (
     InvalidToken,
     PostForbiddenToAccess,
     PostNotFound,
+    SessionNotFoundError,
     UsernameTaken,
     UserNotFound,
     block_self_error_handler,
@@ -23,6 +24,7 @@ from app.core.exceptions import (
     invalid_token_handler,
     post_forbidden_to_access_handler,
     post_not_found_handler,
+    session_not_found_error_handler,
     user_not_found_handler,
     username_taken_handler,
 )
@@ -30,6 +32,7 @@ from app.db.engine import initialize
 from app.dependencies import SessionDep
 from app.routes.v1.auth_route import auth_router
 from app.routes.v1.posts_route import posts_router
+from app.routes.v1.sessions_route import sessions_router
 from app.routes.v1.users_route import users_router
 
 
@@ -58,6 +61,7 @@ app.add_exception_handler(UserNotFound, user_not_found_handler)
 app.add_exception_handler(PostNotFound, post_not_found_handler)
 app.add_exception_handler(PostForbiddenToAccess, post_forbidden_to_access_handler)
 app.add_exception_handler(BlockSelfError, block_self_error_handler)
+app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
 
 
 @app.get("/")
@@ -74,3 +78,4 @@ async def db_health(session: SessionDep) -> dict[str, str]:
 app.include_router(auth_router, prefix="/v1/auth")
 app.include_router(users_router, prefix="/v1/users")
 app.include_router(posts_router, prefix="/v1/posts")
+app.include_router(sessions_router, prefix="/v1/sessions")

@@ -122,3 +122,16 @@ async def block_self_error_handler(request: Request, exc: Exception) -> JSONResp
         status_code=status.HTTP_400_BAD_REQUEST,
         content={"detail": "Can not block yourself"},
     )
+
+
+class SessionNotFoundError(Exception):
+    pass
+
+
+async def session_not_found_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={"detail": "Session not found"},
+    )

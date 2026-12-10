@@ -22,6 +22,7 @@ class TokenSession(Base):
     absolute_expiry: Mapped[datetime] = mapped_column()
     user_agent: Mapped[str | None] = mapped_column(String(USER_AGENT_MAX_LENGTH))
     ip: Mapped[IPv4Address | IPv6Address | None] = mapped_column(INET)
+    last_used_at: Mapped[datetime] = mapped_column(server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     __table_args__ = (Index(None, user_id, created_at),)

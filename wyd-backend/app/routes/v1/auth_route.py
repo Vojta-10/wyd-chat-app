@@ -9,7 +9,11 @@ from app.core.constants import (
     REFRESH_COOKIE_OPTIONS,
     SESSION_ABSOLUTE_LIFETIME,
 )
-from app.dependencies import GetCurrentUserDep, GetSettingsDep, SessionDep
+from app.dependencies import (
+    GetCurrentUserDep,
+    GetSettingsDep,
+    SessionDep,
+)
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
 from app.services.auth import (

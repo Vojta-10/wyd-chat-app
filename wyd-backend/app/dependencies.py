@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Cookie, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +9,7 @@ from app.core.config import Settings, get_settings
 from app.core.constants import ACCESS_COOKIE_NAME
 from app.core.exceptions import InactiveAccount, InvalidToken
 from app.models.user import User
-from app.services.auth import get_user_from_access_token
+from app.services.auth import get_user_session_id_from_access_token
 
 
 async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
@@ -26,17 +27,32 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
 SessionDep = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 
 GetSettingsDep = Annotated[Settings, Depends(get_settings)]
+type GetAccessToken = Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)]
 
 
 async def get_current_user(
-    session: SessionDep,
-    settings: GetSettingsDep,
-    token: Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)] = None,
+    user_info: GetSessionIdUserFromTokenDep,
 ) -> User:
-    if token is None:
-        raise InvalidToken()
-    user = await get_user_from_access_token(session, token, settings.JWT_SECRET)
+    user, _ = user_info
     return user
+
+
+async def get_current_session_id(
+    user_info: GetSessionIdUserFromTokenDep,
+) -> UUID:
+    _, session_id = user_info
+    return session_id
+
+
+async def get_session_id_user_from_token_dep(
+    session: SessionDep, settings: GetSettingsDep, token: GetAccessToken = None
+) -> tuple[User, UUID]:
+    return await get_user_session_id_from_access_token(session, settings, token)
+
+
+type GetSessionIdUserFromTokenDep = Annotated[
+    tuple[User, UUID], Depends(get_session_id_user_from_token_dep)
+]
 
 
 async def get_current_user_optional(
@@ -47,13 +63,14 @@ async def get_current_user_optional(
     if token is None:
         return None
     try:
-        user = await get_user_from_access_token(session, token, settings.JWT_SECRET)
+        user, _ = await get_user_session_id_from_access_token(session, settings, token)
     except InvalidToken, InactiveAccount:
         return None
     return user
 
 
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
+type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
     User | None, Depends(get_current_user_optional)
 ]
