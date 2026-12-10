@@ -1,4 +1,6 @@
+from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
+from secrets import token_urlsafe
 
 from argon2 import PasswordHasher
 from pytest import MonkeyPatch, mark
@@ -13,8 +15,13 @@ from app.core.constants import (
     SESSION_ABSOLUTE_LIFETIME,
 )
 from app.core.security import ph
+from app.models.session import TokenSession
 from app.models.user import User
-from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
+from tests.helpers import (
+    TEST_PASSWORD,
+    ClientFactory,
+    LoginUser,
+)
 
 
 async def test_auth_login_happy_path(login: LoginUser) -> None:
@@ -253,3 +260,160 @@ async def test_auth_login_extra_field_rejected_422(
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "extra_forbidden"
     assert response.json()["detail"][0]["loc"] == ["body", "is_active"]
+
+
+async def test_auth_login_revokes_previous_refresh_tokens_session(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    current_token_hash = user.client.cookies.get(name=REFRESH_COOKIE_NAME)
+    assert current_token_hash is not None
+
+    other_device = create_client()
+    other_device.cookies.set(
+        REFRESH_COOKIE_NAME, value=current_token_hash, path="/v1/auth"
+    )
+    assert (await other_device.post("/v1/auth/refresh")).status_code == 204
+
+    response = await user.client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    assert (await other_device.post("/v1/auth/refresh")).status_code == 401
+
+
+# The user's live session on one device must survive a login from another
+# device that sends no usable refresh cookie.
+@mark.parametrize(
+    "refresh_cookie",
+    [None, "garbage", "unknown"],
+    ids=["missing", "garbage", "unknown"],
+)
+async def test_auth_login_without_usable_refresh_cookie_revokes_nothing(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    refresh_cookie: str | None,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    # one session so far; created_at can't tell sessions apart inside the
+    # test's single transaction (now() is the transaction start), so use the id
+    first_session_id = (
+        await session.scalars(
+            select(TokenSession.family_id).where(TokenSession.user_id == user.id)
+        )
+    ).one()
+    client = create_client()
+    if refresh_cookie == "garbage":
+        client.cookies.set(REFRESH_COOKIE_NAME, value="garbage", path="/v1/auth")
+    elif refresh_cookie == "unknown":
+        client.cookies.set(
+            REFRESH_COOKIE_NAME, value=token_urlsafe(32), path="/v1/auth"
+        )
+
+    response = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    revoked_at = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(
+                TokenSession.family_id == first_session_id
+            )
+        )
+    ).scalar_one()
+    assert revoked_at is None
+    assert (await user.client.get("/v1/users/me")).status_code == 200
+
+
+async def test_auth_login_wrong_password_keeps_previous_session(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    # the jar still holds the live refresh cookie of the current session
+    response = await user.client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": "wrong-password-123"},
+    )
+    assert response.status_code == 401
+
+    revoked_at = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(TokenSession.user_id == user.id)
+        )
+    ).scalar_one()
+    assert revoked_at is None
+    assert (await user.client.get("/v1/users/me")).status_code == 200
+
+
+async def test_auth_login_other_users_refresh_cookie_not_revoked(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    owner = await login(username="vojta123", email="vojta123@example.com")
+    owner_refresh = owner.client.cookies.get(name=REFRESH_COOKIE_NAME)
+    assert owner_refresh is not None
+    register = await create_client().post(
+        "/v1/auth/register",
+        json={
+            "username": "vojta321",
+            "email": "vojta321@example.com",
+            "password": TEST_PASSWORD,
+        },
+    )
+    assert register.status_code == 201
+
+    # someone else logs in on a browser that still holds the owner's cookie
+    shared_browser = create_client()
+    shared_browser.cookies.set(
+        REFRESH_COOKIE_NAME, value=owner_refresh, path="/v1/auth"
+    )
+    response = await shared_browser.post(
+        "/v1/auth/login",
+        json={"email": "vojta321@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    revoked_at = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(TokenSession.user_id == owner.id)
+        )
+    ).scalar_one()
+    assert revoked_at is None
+    assert (await owner.client.get("/v1/users/me")).status_code == 200
+
+
+async def test_auth_login_already_revoked_previous_session_keeps_revoked_at(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    first_revoked_at = datetime.now(UTC) - timedelta(days=1)
+    first_session_id = (
+        await session.execute(
+            update(TokenSession)
+            .where(TokenSession.user_id == user.id)
+            .values(revoked_at=first_revoked_at)
+            .returning(TokenSession.family_id)
+        )
+    ).scalar_one()
+
+    # the jar still holds the refresh cookie of that revoked session
+    response = await user.client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    # the first revoke time is evidence and must not be overwritten
+    revoked_at = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(
+                TokenSession.family_id == first_session_id
+            )
+        )
+    ).scalar_one()
+    assert revoked_at == first_revoked_at

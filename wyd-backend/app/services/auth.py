@@ -36,6 +36,7 @@ from app.repositories.refresh_token import (
 from app.repositories.token_session import (
     check_token_session_active,
     create_new_token_session,
+    revoke_token_session,
     revoke_users_every_session,
 )
 from app.repositories.user import (
@@ -64,6 +65,7 @@ async def login_account(
     jwt_secret: SecretStr,
     ip: str | None,
     user_agent: str | None,
+    refresh_token: str | None,
 ) -> tuple[User, str, str]:
     user = await get_user_by_email(session, payload.email)
 
@@ -84,6 +86,13 @@ async def login_account(
         await update_user_hash(session, user, new_hash)
 
     now = datetime.now(UTC)
+    if refresh_token is not None:
+        previous_session = await get_session_from_refresh_token(
+            session, hash_refresh_token(refresh_token)
+        )
+        if previous_session is not None:
+            _, token_session = previous_session
+            await revoke_token_session(session, token_session.family_id, user.id, now)
     truncated_user_agent = user_agent
     if truncated_user_agent is not None:
         truncated_user_agent = truncated_user_agent[:USER_AGENT_MAX_LENGTH]
