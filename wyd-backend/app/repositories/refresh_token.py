@@ -61,10 +61,10 @@ async def insert_new_refresh_token(
 
 
 async def update_slide_timeout_deadline(
-    session: AsyncSession, session_id: UUID, new_deadline: datetime
+    session: AsyncSession, session_id: UUID, new_deadline: datetime, now: datetime
 ) -> None:
     await session.execute(
         update(TokenSession)
         .where(TokenSession.family_id == session_id)
-        .values(slide_timeout_deadline=new_deadline)
+        .values(slide_timeout_deadline=new_deadline, last_used_at=now)
     )

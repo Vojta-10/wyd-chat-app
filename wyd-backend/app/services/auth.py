@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,10 +105,14 @@ async def login_account(
     return user, access_token, raw_refresh_token
 
 
-async def get_user_from_access_token(
-    session: AsyncSession, token: str, jwt_secret: SecretStr
-) -> User:
-    user_id, session_id = decode_access_token(token=token, jwt_secret=jwt_secret)
+async def get_user_session_id_from_access_token(
+    session: AsyncSession, settings: Settings, token: str | None
+) -> tuple[User, UUID]:
+    if token is None:
+        raise InvalidToken()
+    user_id, session_id = decode_access_token(
+        token=token, jwt_secret=settings.JWT_SECRET
+    )
     user = await get_user_by_id(session, user_id)
     if user is None:
         raise InvalidToken()
@@ -119,7 +124,7 @@ async def get_user_from_access_token(
     if token_session is None:
         raise InvalidToken()
 
-    return user
+    return user, token_session.family_id
 
 
 async def refresh_token_service(
@@ -163,7 +168,7 @@ async def refresh_token_service(
         session, token_session.family_id, hash_refresh_token(new_refresh_token)
     )
     await update_slide_timeout_deadline(
-        session, token_session.family_id, now + SESSION_IDLE_TIMEOUT
+        session, token_session.family_id, now + SESSION_IDLE_TIMEOUT, now
     )
     new_access_token = create_access_token(
         user_id=str(token_session.user_id),

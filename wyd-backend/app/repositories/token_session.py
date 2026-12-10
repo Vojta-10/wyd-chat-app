@@ -1,7 +1,8 @@
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Row, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.session import TokenSession
@@ -27,9 +28,28 @@ async def create_new_token_session(
     return new_session.family_id
 
 
+async def get_all_users_active_sessions(
+    session: AsyncSession, user_id: UUID, now: datetime
+) -> Sequence[TokenSession]:
+    sessions = (
+        await session.scalars(
+            select(TokenSession)
+            .where(
+                TokenSession.user_id == user_id,
+                TokenSession.revoked_at.is_(None),
+                TokenSession.absolute_expiry > now,
+                TokenSession.slide_timeout_deadline > now,
+            )
+            .order_by(TokenSession.last_used_at.desc())
+        )
+    ).all()
+
+    return sessions
+
+
 async def check_token_session_active(
     session: AsyncSession, session_id: UUID, now: datetime
-) -> Row[TokenSession] | None:
+) -> TokenSession | None:
     row = (
         await session.execute(
             select(TokenSession).where(
@@ -39,7 +59,7 @@ async def check_token_session_active(
                 TokenSession.slide_timeout_deadline > now,
             )
         )
-    ).one_or_none()
+    ).scalar_one_or_none()
 
     return row
 
