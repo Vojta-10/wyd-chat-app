@@ -177,3 +177,40 @@ async def test_auth_logout_all_devices_other_users_sessions_unchanged_only_unrev
 
     bystander = await user2.client.get("/v1/users/me")
     assert bystander.status_code == 200
+
+
+async def test_auth_logout_all_not_logged_in(create_client: ClientFactory) -> None:
+    client = create_client()
+
+    response = await client.post("/v1/auth/logout/all")
+    assert response.status_code == 401
+
+
+@mark.parametrize(
+    ("cookie_name", "path"),
+    [(ACCESS_COOKIE_NAME, "/"), (REFRESH_COOKIE_NAME, "/v1/auth")],
+    ids=["access", "refresh"],
+)
+async def test_auth_logout_all_cookies_cleared_with_same_flags(
+    login: LoginUser, cookie_name: str, path: str
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    response = await user.client.post("/v1/auth/logout/all")
+    assert response.status_code == 200
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+
+    assert cookie_name in cookie
+    cleared = cookie[cookie_name]
+    assert cleared.value == ""
+    assert cleared["max-age"] == "0"
+    # the deleting Set-Cookie must match the original's flags and Path, or the
+    # browser ignores it and keeps the old token (see the logout tests above)
+    assert cleared["secure"] is True
+    assert cleared["httponly"] is True
+    assert cleared["samesite"] == "strict"
+    assert cleared["path"] == path
+    assert cleared["domain"] == ""
