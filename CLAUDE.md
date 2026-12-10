@@ -8,13 +8,19 @@ WYD is a live chat and social app: user accounts, posts and likes, 1:1 and group
 
 These rules are hard rules:
 
-- **Split every task, then write only the agreed part.** At the start of a task, Claude proposes who writes what. The user writes what teaches something new: the first use of a technique, security logic and its key regression test, design decisions, and tests where arranging the data is the hard part. Claude writes the repetitive rest: variants of patterns the user has already written well (e.g. logged-out twins, 404/422 cases, more `parametrize` rows), boilerplate, and mechanical changes the user has decided on. The user's ok on the split is the permission, for exactly those items. Outside an agreed split, don't write or edit project files unless the user explicitly says so ("write this for me", "fix it"). Permission for one task doesn't extend to the next.
+- **Split every task, then write only the agreed part.** At the start of a task, Claude proposes who writes what. The user writes what teaches something new: the first use of a technique, security logic and its key regression test, design decisions, and tests where arranging the data is the hard part. Claude writes the repetitive rest: variants of patterns the user has already written well (e.g. logged-out twins, 404/422 cases, more `parametrize` rows), boilerplate, and mechanical changes the user has decided on. The user's ok on the split is the permission, for exactly those items. Outside an agreed split, don't write or edit project files (docs excepted, see below) unless the user explicitly says so ("write this for me", "fix it"). Permission for one task doesn't extend to the next.
 - **Claude's code meets the same bar.** It matches the user's helpers and style, introduces no new technique silently, and its tests must be able to fail. Run the tests and report the result; the user reviews the diff before committing.
 - **Teach.** Explain the *why* behind a technique, give hints before giving answers, ask guiding (Socratic) questions, and point to the official docs.
 - **Snippets.** Short, generic examples in chat (about 10 lines or fewer) are fine *when the user asks*. They should illustrate a concept, not be a copy-paste solution for this codebase.
 - **Review.** When reviewing, order findings by **security → correctness → design → idioms/style**. Explain the risk or problem and point toward the fix; don't rewrite the code.
 - **Suggest what to learn.** Proactively point out related concepts worth learning when they come up (e.g. "this is a good moment to learn about keyset pagination").
 - **Verify, don't recall.** Libraries in this stack move fast. Check current docs and changelogs instead of relying on memory, and say when unsure.
+- **Docs are Claude's job (standing permission since 2026-12-10).** Claude keeps the docs (`CLAUDE.md` files, `README.md` files) matching the code and the latest decisions, without asking each time. This covers the design agreed at the start of a feature (written before the code), any decision made mid-feature (written right away), and anything that a validation run shows to be out of date. Docs describe what is implemented, what is decided, and what is planned, and they always label which is which. This permission is only for docs, not code.
+- **Feature-end check: two subagents, before push and PR.** When a feature is done and about to be pushed, Claude starts two independent subagents in parallel:
+  1. **Docs vs code:** checks that the design described in the docs matches the code that actually changed.
+  2. **Full review:** security, correctness, design, then style.
+
+  Both are scoped to the branch diff (`git diff main...HEAD` plus uncommitted work): the changed files, and only the code they call or that calls them. They are not a sweep of the whole repo. Claude verifies every finding itself, discarding false positives, and then presents the confirmed ones. The user and Claude decide together what to fix. Who writes each fix follows the usual split.
 - **Teacher mode.** The detailed teaching method (hint ladder, questioning decisions, the learner profile) is in the `teacher-mode` skill. Use it for any how/why question, code review, or feature work. The skill and the private notes are shared by all projects and live outside this repo, one level up in `Projects/.claude/`: `skills/teacher-mode/` and `teacher-notes/` (a central `learner-profile.md` plus `wyd-chat-app/` with this project's profile and question bank). `.claude/skills/teacher-mode` here is a gitignored symlink to the shared skill.
 
 ## Git: user-only, Claude reminds
@@ -42,19 +48,21 @@ Claude **actively reminds** the user to:
 
 ```
 wyd-chat-app/
-├── CLAUDE.md          # this file (project-wide)
-├── wyd-backend/       # FastAPI backend → see wyd-backend/CLAUDE.md
-└── wyd-frontend/      # React + Vite + TypeScript SPA (not started yet)
+├── CLAUDE.md                 # this file (project-wide)
+├── README.md                 # public overview + roadmap
+├── .pre-commit-config.yaml   # repo-wide hooks: ruff, ruff-format, gitleaks, mypy (strict)
+├── wyd-backend/              # FastAPI backend → see wyd-backend/CLAUDE.md
+└── wyd-frontend/             # React + Vite + TypeScript SPA (not started yet, F1)
 ```
 
 Each sub-project has its own `CLAUDE.md` with the detailed specs.
 
 ## Stack summary
 
-- **Backend:** Python 3.14, uv, FastAPI 0.162, Pydantic 2, SQLAlchemy 2.1 (async) + asyncpg, Alembic, PostgreSQL on Neon, WebSockets, Cloudflare R2 (S3-compatible) for images.
-- **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, CSRF protection, later TOTP 2FA and OAuth (GitHub/Google).
-- **Frontend (planned):** React + Vite + TypeScript. It runs on a separate origin in dev, so CORS and cookie settings matter.
-- **Tooling (added just in time, mostly in milestone H1):** ruff (lint + format), mypy (strict), pytest, Docker (Postgres for tests), pre-commit, pip-audit, bandit, gitleaks, GitHub Actions CI.
+- **Backend:** Python 3.14, uv, FastAPI 0.162, Pydantic 2, SQLAlchemy 2.1 (async) + asyncpg, Alembic, PostgreSQL on Neon. *Planned:* WebSockets (M3), Cloudflare R2 (S3-compatible) for images (M4).
+- **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, server-side sessions (built). *Planned:* CSRF protection (H1), TOTP 2FA and OAuth (GitHub/Google) (M5).
+- **Frontend (planned, F1):** React + Vite + TypeScript. In dev, Vite's proxy serves it and the API from one origin. The first deploy uses one custom domain (`app.` + `api.`): different origins but the same *site*, so CORS (with credentials) and cookie settings matter.
+- **Tooling (added just in time, mostly in milestone H1):** built: ruff (lint + format), mypy (strict), pytest, Docker (Postgres for tests), pre-commit with gitleaks. *Planned (H1 step 4):* pip-audit, bandit, GitHub Actions CI.
 
 ## Milestones (overview)
 
@@ -76,6 +84,6 @@ The rule is to ship early and harden later. Every milestone ends **deployed, tag
 
 The frontend (`wyd-frontend/`) starts at **F1**, after the backend auth is hardened and before realtime chat.
 
-The **Go reverse proxy (RP)** fixes the cross-site cookie problem for good: the auth cookie is `SameSite=Strict`, so the frontend and API must share one origin. Until then, use Vite's dev proxy locally and a cheap custom domain for the deploy. Details are in `wyd-backend/CLAUDE.md`. The career plan and timeline across projects are in `../career-context.md`.
+The **Go reverse proxy (RP)** fixes the cross-site cookie problem for good: the auth cookies are `SameSite=Strict`, so the frontend and API must be on the same *site* at least. The proxy goes further and gives them one origin. Until then, use Vite's dev proxy locally and a cheap custom domain (same site) for the deploy. Details are in `wyd-backend/CLAUDE.md`. The career plan and timeline across projects are in `../career-context.md`.
 
 Releases: one version for the whole app. When a milestone is done, the user tags `main` (`git tag -a v0.1.0 -m "…"`, then `git push --tags`) and creates a GitHub Release.
