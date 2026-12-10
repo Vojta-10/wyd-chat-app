@@ -10,7 +10,7 @@ This is a learning and portfolio project with a strong focus on security. It's b
 
 | Folder | What it is | Status |
 |---|---|---|
-| [`wyd-backend/`](wyd-backend/README.md) | FastAPI + SQLAlchemy (async) + PostgreSQL on Neon | M1 accounts ✅ (`v0.1.0`), M2 next |
+| [`wyd-backend/`](wyd-backend/README.md) | FastAPI + SQLAlchemy (async) + PostgreSQL on Neon | M2 social ✅ (`v0.2.0`), H1 hardening in progress |
 | `wyd-frontend/` | React + Vite + TypeScript SPA | starts at milestone F1 |
 
 Setup, design notes and the list of known security gaps are in the [backend README](wyd-backend/README.md).
@@ -26,6 +26,8 @@ Setup, design notes and the list of known security gaps are in the [backend READ
 | F1 Frontend foundation | v0.4.0 | real UI |
 | M3 Realtime DMs over WebSockets | v0.5.0 | two browsers chatting |
 | M4 Group chats + image uploads | v1.0.0 | MVP |
+| RP Go reverse proxy (own repo): one origin for frontend, API and WebSockets | v1.1.0 | WYD served from one origin |
+| M7 Scale: load test, 2 workers, Redis | – | before/after load-test numbers |
 
 ## Workflow
 

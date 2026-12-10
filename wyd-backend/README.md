@@ -8,17 +8,23 @@ This is a learning and portfolio project, built milestone by milestone with a st
 
 > The database (Neon) scales to zero when idle, so the first request after a quiet period can take about a second longer.
 
-## Status: M2, social ✅ (`v0.2.0`)
+## Status: H1, hardening (in progress) · latest release M2, social ✅ (`v0.2.0`)
 
-Posts, likes, a paginated feed, blocking and a posts visibility setting, on top of M1's accounts (Argon2id, JWT access token in an httpOnly cookie, customizable profiles). Deployed on Railway. Previous releases: `v0.1.0` (M1, accounts), `v0.0.1` (M0, walking skeleton). Next: H1, hardening (tests, CI, refresh tokens, CSRF, rate limits).
+Released: posts, likes, a paginated feed, blocking and a posts visibility setting (`v0.2.0`), on top of M1's accounts (`v0.1.0`) and M0's walking skeleton (`v0.0.1`). Deployed on Railway.
 
-"Optional" auth means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility).
+Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
+
+"cookie" means the access token cookie. "Optional" auth means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility). The access token lives 5–15 minutes; when it expires, `POST /v1/auth/refresh` gets a new one.
 
 | Endpoint | Auth | What it does |
 |---|---|---|
 | `POST /v1/auth/register` | – | Create an account (email, username, password). Returns a summary: id, username, join date |
-| `POST /v1/auth/login` | – | Check email + password, set the access token cookie. Returns your public profile |
-| `POST /v1/auth/logout` | – | Delete the access token cookie |
+| `POST /v1/auth/login` | – | Check email + password, start a new session and set both cookies (access + refresh). Also revokes this browser's previous session, if its refresh cookie belongs to you. Returns your public profile. `403` for a deactivated account |
+| `POST /v1/auth/refresh` | refresh cookie | Rotate the refresh token and issue a new access token (both cookies reset), `204`. `401` if the token is missing, unknown, expired, revoked, or was already rotated (inside the grace window: just `401`; after it: reuse, so the whole session is revoked). `403` for a deactivated account |
+| `POST /v1/auth/logout` | – | Revoke this browser's session (from its refresh cookie, if any) and delete both cookies. Always succeeds |
+| `POST /v1/auth/logout/all` | cookie | Revoke every session of your account (all devices) and delete both cookies |
+| `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip`, `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
+| `DELETE /v1/sessions/{session_id}` | cookie | Revoke one of your sessions (`204`), including the current one. `404` if it doesn't exist, isn't yours or is already revoked |
 | `GET /v1/users/me` | cookie | Your own account (including email) with your full profile (including theme) |
 | `PATCH /v1/users/me` | cookie | Change your username |
 | `PATCH /v1/users/me/profile` | cookie | Change display name, bio, pronouns, accent color, theme or posts visibility. Send only the fields you want to change |
@@ -34,6 +40,7 @@ Posts, likes, a paginated feed, blocking and a posts visibility setting, on top 
 | `PUT /v1/posts/{post_id}/like` | cookie | Like a post (idempotent). Returns the post with the new `like_count` |
 | `DELETE /v1/posts/{post_id}/like` | cookie | Remove your like (idempotent) |
 | `GET /health` | – | Runs `SELECT 1` against Postgres |
+| `GET /` | – | `{"message": "Hello World!"}` (placeholder) |
 | `GET /docs` | – | Interactive API docs (intentionally public until the frontend exists) |
 
 **Try it in Swagger UI:** `register` → `login` (the browser stores the cookie) → `POST /v1/posts/` with `{"description": "hello WYD"}` → `PUT /v1/posts/{post_id}/like` → `GET /v1/posts/?page_size=5`, then pass the returned `next_cursor` as `cursor` for the next page.
@@ -54,9 +61,10 @@ Profile fields:
 - **FastAPI** (ASGI, served by uvicorn via the FastAPI CLI) + **Pydantic 2**
 - **SQLAlchemy 2.1** (async) + **asyncpg**, **Alembic** for migrations
 - **PostgreSQL on Neon** (serverless, scales to zero)
-- **argon2-cffi** (Argon2id password hashing), **PyJWT** (access tokens)
+- **argon2-cffi** (Argon2id password hashing), **PyJWT** (access tokens), **ua-parser** (device names in the sessions list)
 - **pydantic-settings** for 12-factor configuration
 - **Railway** for hosting
+- Dev: **pytest** (+ pytest-asyncio, httpx) against Postgres in Docker, **ruff**, **mypy** (strict), **pre-commit** with **gitleaks**
 
 ## Project structure
 
@@ -66,18 +74,20 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
 wyd-backend/
 ├── app/
 │   ├── main.py            # FastAPI app, lifespan, CORS, exception handlers, routers
-│   ├── dependencies.py    # get_db_session, get_current_user, typed Annotated deps
+│   ├── dependencies.py    # get_db_session, get_current_user, current session id, typed Annotated deps
 │   ├── core/              # config (settings), constants (cookie options),
-│   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT)
+│   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT, refresh token hashing)
 │   ├── db/                # base (DeclarativeBase + naming convention), engine (lifecycle)
 │   ├── models/            # SQLAlchemy ORM models
-│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self)
+│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
 │   ├── repositories/      # DB queries only
 │   ├── services/          # business rules; raise domain exceptions, know nothing about HTTP
 │   ├── routes/v1/         # thin HTTP routers: parse → call service → return a schema
 │   ├── utils/             # DB error → domain error translation, shared validators
 │   └── scripts/           # dev tools (print_ddl: show the DDL the models generate)
 ├── alembic/               # migrations (async env.py)
+├── tests/                 # pytest suite: auth/, users/, posts/, repositories/, db/
+├── compose.yaml           # Postgres for the tests
 ├── example.env            # every setting with dummy values (committed)
 ├── .env                   # real values (gitignored, never committed)
 ├── pyproject.toml
@@ -100,6 +110,19 @@ The entrypoint (`app.main:app`) is configured in `pyproject.toml` under `[tool.f
 
 New migration: `uv run alembic revision --autogenerate -m "describe the change"`, then **read the generated file** before applying it.
 
+### Tests
+
+The tests run against a local Postgres in Docker, never against Neon.
+
+```bash
+docker compose up -d   # Postgres 18 on 127.0.0.1:5433, database db_testing (password from DB_PASSWORD in .env)
+uv run pytest
+```
+
+`TEST_DATABASE_URL` in `.env` must point at `db_testing` on localhost; `tests/conftest.py` refuses to start otherwise, so a typo can't wipe a real database. The schema is built with Alembic (the triggers don't exist in `create_all`), and each test runs in a transaction that is rolled back.
+
+Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks and strict mypy (the same hooks run on every commit).
+
 ### Configuration
 
 All settings come from environment variables (or `.env` locally). Missing or invalid values make the app **fail at startup** instead of misbehaving later.
@@ -109,10 +132,13 @@ All settings come from environment variables (or `.env` locally). Missing or inv
 | `DATABASE_URL_POOLING` | `postgresql+asyncpg://user:pass@ep-xxx-pooler.region.aws.neon.tech/db` | Neon **pooled** connection string, used by the app |
 | `DATABASE_URL_NO_POOLING` | `postgresql+asyncpg://user:pass@ep-xxx.region.aws.neon.tech/db` | Neon **direct** connection string, used by Alembic (PgBouncer's transaction mode breaks migrations) |
 | `ENVIRONMENT` | `dev` or `prod` | Required, no default. `dev` enables SQL echo logging (statements only, parameters hidden) |
-| `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list of allowed browser origins (the frontend), never `*` |
+| `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list of allowed browser origins (the frontend). Must not be `*` (not enforced yet, see Known security gaps) |
 | `JWT_SECRET` | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` | HS256 signing key, at least 43 characters. Different per environment |
 | `JWT_ACCESS_TOKEN_LIFETIME` | `15` | Access token lifetime in **minutes** (5–15). It is also the longest a stolen access token stays usable if the per-request session check were ever skipped |
 | `REFRESH_TOKEN_GRACE_WINDOW` | `5` | Seconds (3–30) during which an already-rotated refresh token gets a plain `401` instead of revoking the session, so two tabs refreshing at once don't log the user out |
+| `TLS` | `true` | Optional, default `true`. Verified TLS to the database. Only the tests turn it off (local Docker Postgres) |
+| `TEST_DATABASE_URL` | `postgresql+asyncpg://tests:<DB_PASSWORD>@localhost:5433/db_testing` | Tests only: the local Docker database |
+| `DB_PASSWORD` | any local password | Tests only: read by `compose.yaml` for the test Postgres |
 
 Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query parameters. TLS is configured in code (see below).
 
@@ -135,7 +161,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Let the database decide.** Register and username changes don't check "is it taken?" first (a race between two requests would pass both checks). They insert/update and translate the unique-index violation into a `409`. Unknown integrity errors are re-raised, never swallowed.
 - **Argon2id** with OWASP parameters (`t=4`, `m=9 MiB`, `p=1`). Hashing runs in a thread pool capped at 8 concurrent hashes, so a burst of logins can't exhaust the instance's memory. Hashes made with old parameters are upgraded on the next successful login.
 - **Enumeration-safe login.** Unknown email and wrong password return the same `401`, and the unknown-email path still does Argon2 work so response times are similar.
-- **JWT access token** (HS256) in a `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`. Decoding pins the algorithm and requires `exp`, `iat`, `iss`, `aud`, `sub`, `jti` and `sid`. `sub` is parsed into a UUID at that boundary, so a malformed token is a `401`, never a `500`. The cookie attributes live in one shared constant, so setting and deleting the cookie can't drift apart.
+- **JWT access token** (HS256) in a `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`. Decoding pins the algorithm and requires `exp`, `iat`, `iss`, `aud`, `sub`, `jti` and `sid` (`sid` since H1, see Sessions below). `sub` is parsed into a UUID at that boundary, so a malformed token is a `401`, never a `500`. The cookie attributes live in one shared constant, so setting and deleting the cookie can't drift apart.
 - **Mass-assignment protection** on `PATCH /users/me`: the schema rejects unknown fields (`extra="forbid"` → `422`), only fields the client actually sent are applied (`exclude_unset`), and the repository enforces its own allowlist of updatable columns. Email and password changes are deliberately not part of this endpoint (they will need re-authentication).
 - **Public profiles hide inactive accounts.** A deactivated user gets the same `404` as a username that doesn't exist, on the profile and on block/unblock. The public schema exposes only `id`, `username`, `created_at` and the public profile fields.
 - **Layering.** Services raise domain exceptions (`UsernameTaken`, `InvalidCredentials`, `UserNotFound`, …); handlers in `core/exceptions.py` map them to HTTP responses. ORM models never leave the API: every route has a `response_model`, so fields like `hashed_password` can't leak.
@@ -145,7 +171,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Separate `user_profiles` table, 1:1 with `users`.** `user_id` is both the primary key and a foreign key with `ON DELETE CASCADE`. Account data (credentials, email) and presentation data (bio, theme…) live in different tables, which keeps the `users` table small and makes it clear which data is sensitive.
 - **The database creates the profile.** An `AFTER INSERT` trigger on `users` inserts the profile row (display name = username), so every way of creating a user gets a profile, not only the code path through the API. The migration that added the table also backfilled profiles for existing users with `INSERT … WHERE NOT EXISTS`. Note: tests must build their database with Alembic, not `metadata.create_all()`, which doesn't know about the trigger.
 - **Self-heal on write, never on read.** If a profile row is ever missing, `PATCH /users/me/profile` recreates it instead of failing with a `500` the user can't fix. The insert runs in a **savepoint**, so if a concurrent request created the row first, only the savepoint rolls back; the unique violation is swallowed and the existing row is re-read. Any other database error is re-raised. `GET` requests never write: a missing profile is returned as `user_profile: null`. Safe methods must not change state (they're also the methods CSRF protection skips).
-- **Validation in two layers.** Pydantic validates and normalises the input (trimming, uppercasing the color, `\r\n` → `\n`, `null` → the column's default). The database enforces the same rules with `CHECK` constraints on `theme` and `accent_color`, as the last line of defence. The allowed themes are defined once as a `Literal` type, and the database constraint is generated from it.
+- **Validation in two layers.** Pydantic validates and normalises the input (trimming, uppercasing the color, `\r\n` → `\n`, `null` → the column's default). The database enforces the same rules with `CHECK` constraints on `theme`, `accent_color` and `visibility`, as the last line of defence. The allowed themes are defined once as a `Literal` type, and the database constraint is generated from it.
 - **Unicode-safe text.** Display name, bio and pronouns reject every Unicode control and format character (category `C*`), except a line break in the bio. This blocks invisible characters and **right-to-left overrides** (`U+202E`), which can make a display name look like a different name (impersonation).
 - **Mass-assignment protection** works as on `PATCH /users/me`: `extra="forbid"`, `exclude_unset`, and a column allowlist in the repository. The profile has its own endpoint and schema, so a stray `username` in a profile update is a `422`, not a silent change.
 - **Eager loading by design.** The `user_profile` relationship is configured with `lazy="raise"`: an accidental lazy load (which would be an implicit, async-unsafe query) fails loudly instead of quietly running extra queries. Every user query loads the profile explicitly with `joinedload` (one query with a `LEFT OUTER JOIN`).
@@ -155,7 +181,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 
 - **Keyset (cursor) pagination, not `OFFSET`.** The feed is ordered by post id (UUIDv7, so newest first) and each page asks for `id < cursor`. A new post arriving between two page loads can't shift the pages, so there are no duplicates and no skipped posts, and Postgres doesn't have to read past all the earlier rows. The query fetches `page_size + 1` rows: the extra row only tells whether another page exists. A user's posts use an index on `(user_id, id)` (checked with `EXPLAIN`).
 - **One query builder for every post read.** The feed, a user's posts, a single post and the response after a write all use the same select, so a post looks the same everywhere and the block and visibility rules can't be forgotten in one place. Columns are selected explicitly with real joins (no `joinedload` aliases), and the author's display name falls back to the username with `COALESCE`.
-- **Idempotent likes.** A like is a row in `post_likes` with the composite primary key `(user_id, post_id)`, inserted with `ON CONFLICT DO NOTHING`: liking twice is harmless and can't fail with a race. Like/unlike use `PUT`/`DELETE`, the idempotent HTTP methods.
+- **Idempotent likes.** A like is a row in `post_likes` with the composite primary key `(post_id, user_id)`, inserted with `ON CONFLICT DO NOTHING`: liking twice is harmless and can't fail with a race. Like/unlike use `PUT`/`DELETE`, the idempotent HTTP methods.
 - **`like_count` is kept by the database.** `AFTER INSERT` / `AFTER DELETE` triggers on `post_likes` update the counter, so every way of adding or removing a like (including cascades when a user or post is deleted) keeps it right, and a `CHECK (like_count >= 0)` guards it. Reading a viral post's count stays a single column read instead of a `COUNT(*)`.
 - **`is_liked`** is a correlated `EXISTS` per post for the current viewer (always `false` when logged out), served by the primary key index.
 - **Ownership checks in the service.** Editing or deleting someone else's post is a `403` if you can see it, and a `404` if it's hidden from you (blocked either way, visibility, or an inactive author), so the status code doesn't reveal that the post exists. Post schemas use `extra="forbid"` and the repository has a column allowlist, so `user_id` or `like_count` can't be changed through `PATCH` (mass assignment).
@@ -170,6 +196,17 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Blocking removes likes** between the two users in both directions, in one set-based `DELETE` (the counter triggers adjust `like_count`). The block and the delete run in one transaction.
 - **Self-blocks** are rejected in the service (`400`) and by a `CHECK (blocker_id <> blocked_id)` constraint in the database.
 - **Posts visibility** (`everybody` (default) / `logged-in` / `nobody`) is a profile setting that applies to all of a user's posts. Logged-out viewers only see `everybody`. Authors always see their own posts. The profile itself stays public. Set it with `PATCH /v1/users/me/profile` (`{"visibility": "nobody"}`). Only you see your setting (in `/users/me`). Sending `null` is a `422` rather than a reset to the default: a buggy client must never silently make hidden posts public (fail closed).
+
+### Sessions and refresh tokens (H1)
+
+- **Session = one login on one device.** Login creates a `sessions` row; every access and refresh token from that login belongs to it. The access JWT carries its id as `sid`.
+- **Short access token, checked on every request.** The access token lives 5–15 minutes. On every request the server also checks that its session exists, isn't revoked and hasn't expired, so revoking a session locks it out on the next request, without waiting for the token to expire. A deny-list of token ids couldn't do "log out all devices": the server never sees the thief's token id.
+- **Refresh token:** an opaque random value in a second cookie, `__Secure-refresh-bearer-token` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/v1/auth`, so the browser sends it only to the auth routes). Only its SHA-256 hash is stored (a fast hash is enough for a 256-bit random value; Argon2 is for low-entropy passwords).
+- **Rotation on every refresh.** `POST /v1/auth/refresh` marks the old token replaced and issues a new pair in the same session. Marking it replaced is a conditional `UPDATE … WHERE replaced_at IS NULL`, so two concurrent refreshes with the same token can't both win.
+- **Reuse detection.** A replaced token that comes back after the grace window revokes the whole session: the server can't tell whether the user or a thief sent it, so both lose it. The revoke is committed before the `401`, so the error's rollback can't undo it. Inside the grace window (a few seconds, two tabs refreshing at once) it's just a `401` and the tab retries with the new cookie.
+- **Two deadlines.** A 30-day absolute lifetime fixed at login, plus a 7-day idle timeout that every refresh pushes forward. Either one ending means logging in again.
+- **Revocation:** logout (this session), log out on all devices, revoking one device from the sessions list, reuse detection, and logging in again from the same browser (revokes that browser's previous session, only if it belongs to the same user; this also kills a thief's session that was forked from it). Revoking never overwrites an existing `revoked_at`.
+- **Sessions list.** Shows device (parsed from the user agent on the server), IP and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
 
 ## Deployment
 
@@ -199,14 +236,13 @@ Being explicit about what is *not* done yet. Each item is scheduled for a milest
 | Blocks and visibility only apply to the logged-in account | A blocked user who logs out, or registers a second account, can see `everybody` posts again. `logged-in` means "anyone with an account", and registration is open, so it is not private. Only `nobody` hides posts from everyone | Accepted: inherent to public content. To be explained in the UI (F1) |
 | Display names can impersonate | Reserved names only cover usernames, and only exact matches (`wyd_support` is allowed). A display name like "WYD Support" is allowed | F1: always show `@username` next to the display name |
 | Like vs. block race | If a block lands between a like's visibility check and its insert, that like survives the block (very narrow window) | Later: make the insert itself conditional (`INSERT … SELECT … WHERE NOT EXISTS`) |
-| Blocking a deactivated account returns `204`, while its profile returns `404` | Reveals that a deactivated account with that username exists | Small fix, not scheduled |
 | No security headers (CSP, HSTS, nosniff…), no `TrustedHostMiddleware`, no request body size limit | Low: the API serves only JSON, no HTML pages. Oversized bodies are parsed before field limits reject them | H1 |
 | `/docs` is public | Intentional: the live docs are the demo until the frontend exists | F1 |
 | One Neon role per branch with full privileges (no separate least-privilege app role vs. migration role) | A SQL injection or leaked app credential could run DDL | later |
 | The client IP is spoofable: behind Railway the app trusts `X-Forwarded-For` from everyone (`--forwarded-allow-ips="*"`) and uses its leftmost entry, which the client controls | None today: no logic uses the client IP, only the access logs record whatever IP a client claims. Per-IP rate limiting built on it would be trivially bypassed (a new fake IP per request) | H1, before per-IP rate limiting: take the IP from an entry or header the client can't control |
 | CORS settings don't reject a wildcard origin (`CORS_ORIGINS=["*"]`) | None today (credentials aren't allowed). Once F1 enables `allow_credentials`, Starlette answers a wildcard by reflecting *any* origin, so a config mistake would let every website read logged-in responses | F1: reject `*` at startup (fail closed) |
 | Unhandled errors return plain-text `Internal Server Error` instead of the JSON `{"detail": …}` shape | No leak (no stack traces), but clients must handle two error formats | H1 / M6 |
-| No automated tests, type checking in CI, dependency audit, or secret scanning | Regressions and leaked secrets are caught only by manual review (`git diff --staged` before every commit). Test cases are tracked as `TODO(test)` comments | H1 |
+| No CI yet, and no dependency audit (`pip-audit`) or `bandit` | Tests, strict mypy and gitleaks run locally (pre-commit hooks), but nothing enforces them on a PR, and a known-vulnerable dependency would go unnoticed | H1 step 4: GitHub Actions on every PR + branch protection |
 | Register reveals whether an email is already registered (`409`), so emails can be enumerated. Login itself is enumeration-safe | Anyone can check whether an email has an account. Rate limiting (H1) only slows this down | Fix: a generic register response plus an activation email. Needs email sending (not scheduled yet) |
 | No email verification | Someone can register with another person's email before they do (account pre-hijacking) | Together with email sending (not scheduled yet) |
 | Unhandled errors (e.g. a corrupt password hash → `500`) are only visible in the platform logs | Nobody is alerted, so a bug can go unnoticed | M6 (error tracking, structured logs) |
@@ -222,3 +258,5 @@ Being explicit about what is *not* done yet. Each item is scheduled for a milest
 | F1 Frontend (React + Vite + TS) | v0.4.0 | real UI |
 | M3 Realtime DMs over WebSockets | v0.5.0 | two browsers chatting |
 | M4 Group chats + image uploads | v1.0.0 | MVP |
+| RP Go reverse proxy (own repo): one origin for frontend, API and WebSockets | v1.1.0 | WYD served from one origin |
+| M7 Scale: load test, 2 workers, Redis | – | before/after load-test numbers |

@@ -5,28 +5,30 @@ FastAPI backend for WYD. The project-wide rules in `../CLAUDE.md` apply here too
 ## Commands
 
 ```bash
-# From M0/M1
 uv sync                                            # install deps from uv.lock
-uv run fastapi dev                                 # dev server with reload (entrypoint: app/main.py)
+uv run fastapi dev                                 # dev server with reload
 uv run alembic revision --autogenerate -m "msg"    # create a migration (always review it!)
 uv run alembic upgrade head                        # apply migrations
+uv run alembic check                               # models and migrations agree?
 
-# From H1 (hardening milestone)
-docker compose up -d                               # local Postgres for tests
-uv run pytest                                      # tests
-uv run ruff check --fix && uv run ruff format      # lint + format (until H1: just the ruff editor extension)
+docker compose up -d                               # local Postgres 18 for tests (127.0.0.1:5433, db_testing)
+uv run pytest                                      # tests (TEST_DATABASE_URL in .env must point at db_testing)
+uv run ruff check --fix && uv run ruff format      # lint + format
 uv run mypy app                                    # type check (strict)
+pre-commit run --all-files                         # ruff, ruff-format, gitleaks, mypy (hooks run on commit too)
+
+# Planned (H1 step 4, CI): not installed yet
 uv run pip-audit                                   # known-vulnerable dependencies
-uv run bandit -r app                               # static security analysis
+uv run bandit -r app                               # static security analysis (ruff's `S` rules already cover most of it)
 ```
 
-Entrypoint: once the code moves to `app/main.py`, point the FastAPI CLI at it with `[tool.fastapi] entrypoint = "app.main:app"` in `pyproject.toml` (check the current FastAPI CLI docs), or pass the path explicitly: `uv run fastapi dev app/main.py`.
+Entrypoint: `[tool.fastapi] entrypoint = "app.main:app"` in `pyproject.toml`, so `uv run fastapi dev` / `fastapi run` need no path.
 
 Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock` by hand.
 
 ## Stack and versions
 
-Latest on PyPI as of 2026-10-24. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
+Installed packages show the version locked in `uv.lock` (as of 2026-12-10). Planned packages show the latest on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
 
 **Just-in-time tooling:** add a package in the milestone where it's first needed (the "Added in" column), not up front. Each tool should solve a problem the user can already feel.
 
@@ -38,11 +40,13 @@ Latest on PyPI as of 2026-10-24. Before adding a package, check the current vers
 | ORM / migrations | `sqlalchemy[asyncio]` / `alembic` | 2.1.6 / 1.20.1 | M0 / M1 |
 | DB driver | `asyncpg` | 0.32.0 | M0 |
 | Password hashing | `argon2-cffi` (Argon2id) | 25.1.0 | M1 |
-| JWT | `pyjwt[crypto]` | 2.15.1 | M1 |
-| Rate limiting | `limits` (in-memory now, Redis in M7) | 5.8.0 | H1 |
-| Dev: tests | `pytest` / `pytest-asyncio` / `httpx` / `testcontainers[postgres]` | 9.1.1 / 1.4.0 / 0.28.1 / 4.15.0 | H1 |
-| Dev: quality | `ruff` / `mypy` | 0.17.2 / 2.4.0 | H1 (ruff editor extension from day 1) |
-| Dev: security | `bandit` / `pip-audit` (+ `pre-commit` with gitleaks) | 1.9.4 / 2.10.1 | H1 |
+| JWT | `pyjwt` (HS256 needs no `[crypto]` extra) | 2.15.1 | M1 |
+| User-agent parsing (sessions list device name) | `ua-parser[regex]` | 1.0.2 | H1 |
+| Rate limiting | `limits` (in-memory now, Redis in M7) *(planned)* | 5.8.0 | H1 |
+| Dev: tests | `pytest` / `pytest-asyncio` / `pytest-cov` / `httpx`, against Postgres 18.7 from `compose.yaml` | 9.2.0 / 1.5.0 / 7.1.0 / 0.28.1 | H1 |
+| Dev: quality | `ruff` / `mypy` (strict) | 0.17.6 / 2.4.1 | H1 |
+| Dev: hooks | `pre-commit` (ruff, ruff-format, gitleaks 8.30.1, mypy; config in the repo root) | 4.7.0 | H1 |
+| Dev: security | `bandit` / `pip-audit` *(planned, H1 step 4: CI)* | 1.9.4 / 2.10.1 | H1 |
 | Object storage (Cloudflare R2, S3 API) | `aioboto3` | 15.5.0 | M4 |
 | Image processing | `pillow` | 13.0.0 | M4 |
 | Encryption at rest (TOTP secrets) | `cryptography` | 50.0.2 | M5 |
@@ -51,30 +55,33 @@ Latest on PyPI as of 2026-10-24. Before adding a package, check the current vers
 
 Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSocket connections and rate-limit counters live in memory, which only works with a **single process**, so deploy with one worker. Introducing Redis is a planned lesson in M7.
 
-**Write type hints from day 1**, even though mypy only arrives in H1. Typing as you go makes turning on strict mode later a small cleanup instead of a rewrite.
+**Type hints everywhere:** mypy runs in strict mode (pre-commit hook), so untyped code fails the commit.
 
 ## Architecture: organized by technical layer
 
 ```
 wyd-backend/
 ├── app/
-│   ├── main.py            # app factory, lifespan, middleware, router registration
-│   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (hashing, JWT, CSRF),
-│   │                      # exceptions.py, logging.py, constants.py
-│   ├── db/                # engine.py, session.py (async_sessionmaker), base.py (DeclarativeBase + naming convention)
-│   ├── models/            # SQLAlchemy ORM models, one file per aggregate (user.py, post.py, conversation.py…)
-│   ├── schemas/           # Pydantic request/response models (Create / Update / Read split)
+│   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
+│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, typed Annotated deps
+│   │                      # (planned: require_csrf, rate-limit deps)
+│   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
+│   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes)
+│   │                      # (planned: logging.py in M6)
+│   ├── db/                # engine.py (engine + async_sessionmaker, created in the lifespan), base.py (DeclarativeBase + naming convention)
+│   ├── models/            # SQLAlchemy ORM models, one file per table (user.py, session.py, refresh_token.py, post.py…)
+│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
 │   ├── repositories/      # DB queries only, no business rules
 │   ├── services/          # business logic + authorization checks; calls repositories
-│   ├── routes/v1/         # thin HTTP routers: parse → call service → return schema
-│   ├── websockets/        # connection manager, event envelope schemas, WS router, event handlers
-│   ├── dependencies/      # get_db, get_current_user, require_csrf, pagination, rate-limit deps
-│   ├── middleware/        # security headers, request ID, body size limit
-│   └── utils/
+│   ├── routes/v1/         # thin HTTP routers: parse → call service → return schema (auth, users, posts, sessions)
+│   ├── utils/             # DB error → domain error translation, shared validators
+│   ├── scripts/           # dev tools (print_ddl)
+│   ├── websockets/        # (planned, M3) connection manager, event envelope schemas, WS router, event handlers
+│   └── middleware/        # (planned, H1) security headers, request ID, body size limit
 ├── alembic/ + alembic.ini
-├── tests/                 # unit/, integration/, conftest.py
-├── docker-compose.yml     # Postgres for tests
-├── .env.example           # every setting with dummy values, committed
+├── tests/                 # conftest.py, helpers.py; auth/, users/, posts/, repositories/, db/
+├── compose.yaml           # Postgres for tests
+├── example.env            # every setting with dummy values, committed
 ├── .env                   # real secrets, NEVER committed
 └── pyproject.toml
 ```
@@ -83,33 +90,34 @@ wyd-backend/
 - Dependency direction: `routes → services → repositories → models`. Never the other way round.
 - Routes contain no DB queries and no business logic.
 - Services know nothing about HTTP (no `Request`, no `HTTPException`). They raise domain exceptions, which handlers in `core/exceptions.py` map to HTTP responses.
-- ORM models never leave the API. Responses are always Pydantic schemas (`response_model`), so fields like `password_hash` can't leak.
+- ORM models never leave the API. Responses are always Pydantic schemas (`response_model`), so fields like `hashed_password` can't leak.
 - Async all the way: async engine and sessions, and no blocking I/O in request handlers. CPU-heavy work (Argon2 hashing, Pillow) runs in a thread pool (`anyio.to_thread.run_sync`).
 
 ## Data model sketch
 
 The user designs the models; Claude reviews them.
 
-- `users`: email (unique, case-insensitive), username (unique), password_hash (nullable for OAuth-only users), email_verified, is_active, timestamps
-- `sessions` (one row = one login on one device = one refresh-token family; decided 2026-12-07): user_id, revoked_at, absolute expiry (30 days from login), whatever the sliding idle timeout needs (length and column still to decide), user_agent, ip (display and audit only), created_at. These facts describe the *session*, so they're stored once here and not repeated on every token row.
-- `refresh_tokens` (decided 2026-12-08): session_id (= the family, indexed for the `ON DELETE CASCADE`), token_hash (SHA-256 hex, primary key), replaced_at (NULL while live), created_at. One row per issued token. Only the newest row of a session is live. No per-token `expires_at`: the session's deadlines already bound the live token, and replaced tokens are dead anyway.
+- `users`: email (unique, case-insensitive), username (unique, case-insensitive), hashed_password, is_active, timestamps. *Planned:* email_verified (M5), hashed_password nullable for OAuth-only users (M5)
+- `sessions` (one row = one login on one device = one refresh-token family; decided 2026-12-07): family_id (UUIDv7 PK, the access JWT's `sid`), user_id, revoked_at, absolute_expiry (login + 30 days), slide_timeout_deadline (moved to now + 7 days on every refresh), user_agent (≤ 300 chars), ip (`INET`; display and audit only), last_used_at (set on every refresh, same `now` as the new deadline), created_at. Index on `(user_id, created_at)`. These facts describe the *session*, so they're stored once here and not repeated on every token row.
+- `refresh_tokens` (decided 2026-12-08): session_id (= the family, indexed for the `ON DELETE CASCADE`), token_hash (SHA-256 hex, primary key, `CHECK` 64 lowercase hex chars), replaced_at (NULL while live), created_at. One row per issued token. Only the newest row of a session is live. No per-token `expires_at`: the session's deadlines already bound the live token, and replaced tokens are dead anyway.
+- *Planned from here on (except where marked built):*
 - `oauth_accounts`: user_id, provider, provider_user_id (unique together)
 - `user_totp`: encrypted secret, enabled_at, hashed single-use backup codes
-- `user_profiles` / settings: display name, bio, pronouns, avatar, banner, accent color, theme, status text, privacy (who can DM me / see my posts)
-- `user_blocks`
-- `posts`, `post_likes` (composite PK `(user_id, post_id)` makes a like idempotent)
+- `user_profiles` *(built)*: display name, bio, pronouns, accent color, theme, posts visibility. *Planned:* avatar, banner, status text, who can DM me
+- `user_blocks` *(built)*
+- `posts`, `post_likes` *(built)*: composite PK `(post_id, user_id)` makes a like idempotent, plus an index on `user_id`
 - `media`: owner, object key, mime, size, width/height, status (`pending` / `ready` / `rejected`)
 - `conversations`: type (`direct` | `group`), name, icon, theme/emoji/wallpaper
 - `conversation_members`: role (`owner` | `admin` | `member`), nickname, muted_until, last_read_message_id
 - `messages`: conversation_id, sender_id, type (`text` | `image`), body, media_id, edited_at, deleted_at (soft delete)
 - `audit_log`: security events (login, failed login, token reuse, 2FA changes, password change…)
 
-Conventions: choose UUIDv7 or bigint IDs (Claude explains the tradeoffs), `timestamptz` everywhere (`created_at`/`updated_at`), a constraint naming convention on `MetaData` (so Alembic migrations are stable), **keyset (cursor) pagination** for feeds and message history (no `OFFSET`), and indexes for every foreign key and every common query.
+Conventions: UUIDv7 IDs generated by Postgres (`uuidv7()`), `timestamptz` everywhere (`created_at`/`updated_at`), a constraint naming convention on `MetaData` (so Alembic migrations are stable), **keyset (cursor) pagination** for feeds and message history (no `OFFSET`), and indexes for every foreign key and every common query.
 
 ## Neon notes
 
 - Use the **pooled** connection string for the app and the **direct** (non-pooled) one for Alembic migrations.
-- asyncpg doesn't understand `?sslmode=require`. Pass TLS via `connect_args={"ssl": "require"}` (a common gotcha).
+- asyncpg doesn't understand `?sslmode=require`. TLS is set in code: `connect_args={"ssl": ssl.create_default_context()}` (verify-full: certificate chain + hostname), in `db/engine.py` and `alembic/env.py`. The `TLS` setting (default `true`) turns it off only for the local test database.
 - Check Neon's PgBouncer prepared-statement support and configure asyncpg's statement cache if needed.
 - Consider a least-privilege **app role** (DML only) that is separate from the **migration role** (DDL).
 - Branches: Neon `main` = production (the deployed app), and a `dev` branch for local development (`.env`). Make throwaway branches for risky migrations.
@@ -122,18 +130,18 @@ Security comes in layers that follow the milestones:
 - **Baseline: always, from the first route.** It needs no setup, just correct code: Argon2id, enumeration-safe auth, Pydantic validation with length limits, response schemas, authorization checks in services, ORM-only queries, secrets only in env vars, CORS allowlist, and secure cookie flags.
 - **Hardening: in H1 and later milestones.** Refresh rotation, CSRF, rate limiting, headers, tests, scanners.
 
-Until H1, the README keeps a **"Known security gaps"** list. Being honest about what isn't done yet is itself a good portfolio signal. Before H1, Claude flags a missing H1 item only if it's actively dangerous in the current code.
+The README keeps a **"Known security gaps"** list. Being honest about what isn't done yet is itself a good portfolio signal. Claude flags a missing later-milestone item only if it's actively dangerous in the current code.
 
 **Passwords [M1; HIBP check in H1]**
 - Argon2id with OWASP-recommended parameters; rehash on login when the parameters change.
 - Length 12–128, no composition rules, and a breached-password check via the HIBP k-anonymity API.
 - No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash).
 
-**Tokens and sessions [M1: access JWT only; H1: everything else]**
+**Tokens and sessions [M1: access JWT only; H1: everything else, built 2026-12-07 to 2026-12-10]**
 
 The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earlier sketch.
 - **Session = family.** Each login on a device creates one `sessions` row. Every refresh token and every access token from that login belongs to it.
-- **Access token:** a JWT. Pin the algorithm on decode, and validate `iss`, `aud`, `exp`, `iat`, `sub`, `jti`. From H1 it carries the session id as a **`sid` claim**, and its lifetime drops to 5–15 minutes (M1's ~60 min was an accepted known gap).
+- **Access token:** a JWT. Pin the algorithm on decode, and validate `iss`, `aud`, `exp`, `iat`, `sub`, `jti`. It carries the session id as a **`sid` claim** (required on decode), and its lifetime is `JWT_ACCESS_TOKEN_LIFETIME`, 5–15 minutes (M1's ~60 min was an accepted known gap).
 - **Immediate revocation without Redis:** `get_current_user` already queries Postgres on every request, so it also checks that the `sid` session exists, isn't revoked and hasn't expired. Revoking a session kills every access token carrying that `sid` on its next request, without waiting for `exp`.
   - Logging out by deleting the cookie only makes *that* browser forget its token. Revocation has to be server-side state.
   - A denylist of revoked `jti`s doesn't work: on "log out all devices" the server only knows the `jti` of the device that sent the request, never the thief's.
@@ -141,23 +149,23 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
   - **Fails closed:** the check runs on the same Postgres as the user lookup, so if Postgres is down the request fails anyway. Fail open vs. closed becomes a real decision only in **M7**, once a check depends on Redis, which can be down while Postgres is up.
 - **Refresh token:** opaque random value (`secrets.token_urlsafe`), stored **hashed** (SHA-256). It's **rotated on every `/refresh` call** (in practice whenever the access token has expired), not when the refresh token itself expires. Rotation sets the old row's `replaced_at` and issues a new access + refresh token, both in the **same session**.
   - **Concurrent rotation** (decided 2026-12-09): two requests with the same token at once. Marking the old row replaced is a **conditional** `UPDATE … WHERE replaced_at IS NULL`, and the code checks how many rows it updated. Under READ COMMITTED the second UPDATE waits for the first to commit, then re-checks its WHERE against the new row version and updates 0 rows. The loser is always a grace-window case (the token was replaced milliseconds ago), so it gets a 401 with no clock check. Without the condition, both would win and the session would end up with two live tokens.
-  - **Considered, not done (yet):** a partial unique index on `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB itself enforces "one live token per session" and a future code path that forgets the condition fails with an `IntegrityError` instead of quietly creating a second live token. Skipped for now because the conditional UPDATE already covers the only write path. Adding it later needs a new migration (`6f85105` is applied).
-- **Reuse detection:** a refresh token that was **already replaced** and comes back to `/refresh` revokes the **whole session** and is logged to the audit log. The server can't tell whether the thief or the real user sent it, so both lose it. If the thief refreshed first, the family revoke is what takes the thief's newer token away. An **expired** refresh token is simply rejected (401), with no revoke.
+  - **Considered, not done (yet):** a partial unique index on `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB itself enforces "one live token per session" and a future code path that forgets the condition fails with an `IntegrityError` instead of quietly creating a second live token. Skipped for now because the conditional UPDATE already covers the only write path. Adding it later needs a new migration (the tables came in revision `21c4c4fe60a6`, which is applied).
+- **Reuse detection:** a refresh token that was **already replaced** and comes back to `/refresh` revokes the **whole session** (committed before the `401` is raised, so the rollback can't undo it). It will also be written to the audit log once that exists (M6). The server can't tell whether the thief or the real user sent it, so both lose it. If the thief refreshed first, the family revoke is what takes the thief's newer token away. An **expired** refresh token is simply rejected (401), with no revoke.
   - **Grace window** (decided 2026-12-08): a token replaced only **a few seconds** ago (two tabs refreshing at once) is not treated as reuse. The request is rejected with 401: **no revoke and no new token**. All tabs share one cookie jar, so the first tab's response has already set the new refresh and access cookies, and the second tab only has to retry. This keeps "only the newest row is live" true. Auth0 and Okta issue a new token inside their window instead (Okta defaults to 30 s, max 60 s), because their clients may hold tokens per tab. `replaced_at` makes the window possible.
     - **Residual risk, accepted:** if a thief rotates first and the real user presents the old token inside the window, the user is only rejected, so the theft isn't detected then. If the user then logs in again instead of retrying, the thief's session used to live on until its deadlines, a manual revoke (sessions list) or "log out all devices"; since 2026-12-10 that login revokes it (see "Login revokes this browser's previous session" below). What's left: the theft is never *detected* (no audit entry), and if the user never logs in again from that browser, the thief keeps the session. The short window keeps this unlikely.
     - **Frontend (F1):** a 401 from `/refresh` → retry the original request once with the cookies now in the jar. Only a second failure means "log in again".
     - **Login revokes this browser's previous session** (decided 2026-12-10). This closes the gap above: the user who logs in again instead of retrying still sends the old refresh token, and its whole family (including the thief's newer token) is revoked. Rules: only *this browser's* old session, never all of the user's sessions (or logging in on a phone would log out the laptop). It's identified by the refresh cookie, which reaches `/v1/auth/login` (`Path=/v1/auth`) and outlives the 15-minute access cookie. It's revoked regardless of the token's state (live, replaced or expired), but only if the session belongs to the user who is logging in (a shared browser may hold someone else's cookie). It runs **after** the password check (before it, the identity is only a claim), never overwrites an existing `revoked_at`, and never makes the login fail (a missing, garbage or unknown cookie is ignored).
 - **Lifetimes:** a **30-day absolute cap** fixed at login (a sliding-only lifetime would let a thief who keeps rotating stay in forever) **plus a sliding idle timeout of 7 days** (`SESSION_IDLE_TIMEOUT`; every `/refresh` moves `slide_timeout_deadline` to now + 7 days). Either one ending → log in again.
 - **Revocation triggers:** logout (this session), "log out all devices" (all of the user's sessions), revoking one device from the **sessions list**, password change (all sessions; **deferred to M5**, see the H1 list), and reuse detection (automatic).
-- **Sessions list:** one line per device ("Chrome on macOS, last used 2 h ago"), so a user can spot a device they don't know and revoke only that one. `user_agent` and `ip` are for display and audit only, never for enforcement. Revoking on an IP change would log out every phone that switches from Wi-Fi to mobile data, and today the client controls the IP the server sees anyway (the XFF issue).
+- **Sessions list** (built 2026-12-10): `GET /v1/sessions/` lists the user's live sessions (not revoked, neither deadline passed), newest `last_used_at` first, with `current` marking the one making the request. `DELETE /v1/sessions/{session_id}` revokes one (`204`); a session that doesn't exist, isn't yours or is already revoked is the same `404` (ownership is in the `UPDATE`'s `WHERE`, and an existing `revoked_at` is never overwritten). Revoking your current session is allowed; its cookies aren't cleared, but the `sid` check rejects it on the next request (kept on purpose, decided 2026-12-10: the next request's `401` is enough, and `/logout` is the endpoint for "log me out here"). A session that has expired but was never revoked is revoked too and gets `204` (decided 2026-12-10: it's the user's own session, and marking it revoked is harmless). The device is a server-side string from `ua-parser` ("Chrome on Mac OS X", "curl", "Unknown device"); the raw user agent isn't returned. One line per device lets a user spot one they don't know and revoke only that one. `user_agent` and `ip` are for display and audit only, never for enforcement. Revoking on an IP change would log out every phone that switches from Wi-Fi to mobile data, and today the client controls the IP the server sees anyway (the XFF issue).
 - **Cleanup (job in M6/M7; README known gap until then):** a *replaced* row must stay until its session's deadlines (`absolute_expiry` / `slide_timeout_deadline`) have passed; there's no per-token expiry. If it's deleted earlier, a reused stolen token looks "unknown" instead of "reused", the family isn't revoked, and the thief keeps the newer token. Rows of *revoked* or expired sessions can go. For a very large table, look at time-based partitioning in Postgres (M7).
 
-**Cookies, CSRF, CORS [cookies + CORS from M0/M1; CSRF in H1]**
+**Cookies, CSRF, CORS [cookies + CORS from M0/M1; CSRF in H1; CORS credentials in F1]**
 - Cookies: `Secure`, `HttpOnly`, `SameSite=Lax`/`Strict`, never a `Domain` attribute (host-only; tests assert `domain == ""`).
   - Access cookie: `__Host-` prefix (requires `Secure`, **no** `Domain`, `Path=/`).
   - Refresh cookie (decided 2026-12-07): **`__Secure-`** prefix, `Path=/v1/auth`, so the browser sends it only to the auth routes (`/refresh`, `/login`, `/logout`, `/logout/all`), never to the rest of the API. Routes that don't need it stay outside `/v1/auth` (e.g. the sessions list lives at `/v1/sessions`). It can't be `__Host-`, because that prefix requires `Path=/`. `__Http-` would fit, but not every browser supports it (e.g. Safari), and where a prefix isn't supported it's only a name with no checks. Neither `__Secure-` nor `__Http-` forbids `Domain`, so keeping it host-only is the code's job.
-- CSRF: signed double-submit token plus a required custom header on all state-changing requests.
-- CORS: explicit origin allowlist (the Vite dev origin), `allow_credentials=True`, **never** `*`.
+- CSRF *(planned, H1 next)*: signed double-submit token plus a required custom header on all state-changing requests.
+- CORS: explicit origin allowlist from `CORS_ORIGINS`, **never** `*`. Today: `allow_methods=["GET", "POST"]`, no credentials (there's no browser frontend yet). *F1:* `allow_credentials=True`, add `PATCH`/`PUT`/`DELETE`, and reject `*` at startup (a README known gap).
 - **Same-site gotcha (F1):** `SameSite` cookies are only sent if the frontend and API are on the *same site*. `wyd.pages.dev` → `wyd-api.onrender.com` is cross-site, and login silently breaks. Fix it with a custom domain (`app.example.com` + `api.example.com`) or a reverse proxy. This is a key lesson.
 
 **HTTP hardening [H1]**
@@ -170,7 +178,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 - Pydantic with `extra="forbid"`, a length limit on every string, and strict types where it makes sense.
 - Only the ORM or bound parameters. **Never** build SQL with f-strings.
 - **AuthZ in services.** Every resource access checks ownership, membership, or role (IDOR prevention). Blocked users can't DM or see each other's content.
-- Negative cases like "user B cannot read user A's conversation" need tests. Before H1, check them by hand and leave a `# TODO(test): …` comment so they're easy to find with grep later.
+- Negative cases like "user B cannot read user A's conversation" need tests, written together with the feature.
 
 **Rate limiting and abuse [H1; per-connection limits in M3]**
 - Login, register, refresh and 2FA: limit per IP **and** per account, with progressive backoff or temporary lockout.
@@ -195,11 +203,11 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 - OAuth: authorization code flow with `state` + PKCE. Only link accounts on a **verified** provider email.
 
 **Secrets and operations [baseline; scanners in H1; audit log in M6]**
-- `.env` is gitignored, and only `.env.example` is committed. Use `SecretStr` for secrets in settings. Production secrets live only in the hosting platform's env vars.
-- Until gitleaks arrives in H1: check `git diff --staged` before every commit.
+- `.env` is gitignored, and only `example.env` is committed. Use `SecretStr` for secrets in settings. Production secrets live only in the hosting platform's env vars.
+- gitleaks runs as a pre-commit hook (since H1). Still check `git diff --staged` before every commit.
 - Log redaction: never log passwords, tokens, cookies, or full emails.
-- Audit log for security events.
-- `pip-audit`, `bandit`, and a gitleaks pre-commit hook, which also run in CI.
+- Audit log for security events *(M6)*.
+- `pip-audit` and `bandit` *(planned, H1 step 4)*, and the gitleaks pre-commit hook *(built)*, all also run in CI *(planned, H1 step 4)*.
 
 ## Roadmap: milestones
 
@@ -213,10 +221,10 @@ Principles:
 2. It's deployed, and smoke-tested on the live URL.
 3. The README is updated: what's live, how to try it, and the known security gaps.
 4. Claude has reviewed it against the security items tagged for this milestone or earlier.
-5. A git tag `vX.Y.0` and a GitHub Release with short notes. This teaches semantic versioning.
+5. `version` in `pyproject.toml` bumped to match (then `uv lock`), a git tag `vX.Y.0`, and a GitHub Release with short notes. This teaches semantic versioning.
 
 ### M0: Walking skeleton → `v0.0.1` (aim: 1–2 evenings)
-- **Build:** move to `app/main.py`, set up pydantic-settings config + `.env` / `.env.example`, an async SQLAlchemy engine to Neon, `GET /health` that runs `SELECT 1`, and CORS.
+- **Build:** move to `app/main.py`, set up pydantic-settings config + `.env` / `example.env`, an async SQLAlchemy engine to Neon, `GET /health` that runs `SELECT 1`, and CORS.
 - **Deploy:** Render or Railway (check current free tiers and WebSocket support). Auto-deploy from `main` with env vars set in the dashboard, a single uvicorn worker, and Neon branches `main` (prod) and `dev` (local).
 - **Learn:** ASGI/uvicorn, 12-factor config, the async engine/session lifecycle, Neon pooled vs. direct connections, and how the platform builds a uv project.
 - **Done when:** the public `/health` returns OK, including the DB check.
@@ -224,7 +232,7 @@ Principles:
 ### M1: Accounts → `v0.1.0` (demo: live Swagger `/docs`)
 - **Build:** `User` model + Alembic (first migration; migrations run as a pre-deploy step using the direct Neon URL), register, login, logout, `GET/PATCH /users/me`, and `GET /users/{username}`. Argon2id. An access JWT in an httpOnly cookie, and a `get_current_user` dependency. Basic profile fields: display name, bio, pronouns, accent color, theme.
 - **Learn:** Alembic autogenerate (and *reviewing* what it generates), Argon2id, JWT anatomy and validation, cookie flags, dependency injection, Create/Read/Update schemas, layering.
-- **Manual testing:** Swagger UI, plus a committed `requests.http` file (VS Code REST Client or the JetBrains HTTP client) that doubles as API documentation.
+- **Manual testing:** Swagger UI. (A committed `requests.http` file was planned but never added; the H1 pytest suite replaced it.)
 
 ### M2: Social → `v0.2.0` (demo: live Swagger `/docs`)
 - **Build:** posts CRUD, idempotent like/unlike, a keyset-paginated feed, a user's posts, blocking, and a privacy setting for who can see posts.
@@ -232,13 +240,14 @@ Principles:
 
 ### H1: Hardening and safety net → `v0.3.0` (no new features)
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:
-1. **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
-2. **Tests:** pytest + Docker Postgres. Turn every `TODO(test)` into a real test, including authz-negative and validation-negative tests.
-3. **Auth hardening:**
-   - a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
-   - a sessions list and "log out all devices"
+1. ✅ **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
+2. ✅ **Tests:** pytest + Docker Postgres. Every `TODO(test)` turned into a real test, including authz-negative and validation-negative tests.
+3. **Auth hardening** (in progress):
+   - ✅ a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
+   - ✅ a sessions list (+ revoking one session) and "log out all devices"
+   - ✅ login revokes this browser's previous session (decided 2026-12-10)
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
-   - CSRF
+   - CSRF ← **next**
    - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy
    - security headers, TrustedHost, and a body size limit
    - the HIBP breached-password check
@@ -285,12 +294,12 @@ Moved up from post-MVP on 2026-12-07.
 
 ## Testing conventions (from H1)
 
-Before H1, test by hand with Swagger and `requests.http`, and mark test ideas with `# TODO(test): …`. Claude shouldn't push test setup before H1, but should suggest `TODO(test)` notes for important cases (especially security negatives).
+Before H1, test ideas were marked with `# TODO(test): …`; all of them are now real tests. New untested cases can still get a `TODO(test)` note until the test exists.
 
-- `pytest` + `pytest-asyncio`, with httpx `AsyncClient` over the ASGI transport against Docker Postgres, and a transaction rollback per test.
+- `pytest` + `pytest-asyncio`, with httpx `AsyncClient` over the ASGI transport against the Postgres from `compose.yaml` (built with Alembic, not `create_all`, because of the triggers), and a transaction rollback per test. `conftest.py` refuses to run unless `TEST_DATABASE_URL` points at `db_testing` on localhost.
 - Every endpoint gets at least a happy-path test, an **authz-negative** test (wrong user or not logged in), and a **validation-negative** test.
-- WebSocket tests use Starlette's `TestClient.websocket_connect`.
-- **Security regression tests are mandatory:** refresh token reuse, missing or invalid CSRF, IDOR, bad `Origin` on WS, rate limit triggers, and oversized uploads.
+- WebSocket tests *(M3)* use Starlette's `TestClient.websocket_connect`.
+- **Security regression tests are mandatory:** refresh token reuse and IDOR *(exist)*; missing or invalid CSRF, rate limit triggers *(H1)*, bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
 - Never run tests against the Neon database.
 
 ## Teaching reminders for Claude
