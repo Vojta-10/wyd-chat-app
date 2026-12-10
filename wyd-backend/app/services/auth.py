@@ -35,6 +35,7 @@ from app.repositories.refresh_token import (
 from app.repositories.token_session import (
     check_token_session_active,
     create_new_token_session,
+    revoke_users_every_session,
 )
 from app.repositories.user import (
     create_user,
@@ -185,3 +186,8 @@ async def revoke_session(session: AsyncSession, token: str | None) -> None:
 
     now = datetime.now(UTC)
     await revoke_refresh_token_session_commits(session, sess.family_id, now)
+
+
+async def logout_all_devices_revoke_sessions(session: AsyncSession, user: User) -> None:
+    now = datetime.now(UTC)
+    await revoke_users_every_session(session, user.id, now)

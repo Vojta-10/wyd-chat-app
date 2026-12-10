@@ -1,13 +1,17 @@
+from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from secrets import token_urlsafe
 
 from pytest import mark
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
+from app.core.constants import (
+    ACCESS_COOKIE_NAME,
+    REFRESH_COOKIE_NAME,
+)
 from app.models.session import TokenSession
-from tests.helpers import ClientFactory, LoginUser
+from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser, create_token_session
 
 
 async def test_auth_logout_happy_path(login: LoginUser) -> None:
@@ -120,3 +124,56 @@ async def test_auth_logout_without_valid_refresh_cookie_still_clears_cookies(
         )
     ).scalar_one()
     assert revoked is None
+
+
+async def test_auth_logout_all_devices_other_users_sessions_unchanged_only_unrevoked_sessions(  # noqa: E501
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    user2 = await login(username="vojta321", email="vojta321@example.com")
+    response = await user.client.post("/v1/auth/logout")
+    assert response.status_code == 200
+    time = datetime.now(UTC) - timedelta(days=1)
+    token_session = (
+        await session.execute(
+            update(TokenSession)
+            .where(TokenSession.user_id == user.id)
+            .values(revoked_at=time)
+            .returning(TokenSession)
+        )
+    ).scalar_one()
+    assert token_session.revoked_at == time
+    first_session_id = token_session.family_id
+    await create_token_session(session, user.id)
+
+    login2 = await user.client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert login2.status_code == 200
+
+    me = await user.client.get("/v1/users/me")
+    assert me.status_code == 200
+    logout = await user.client.post("/v1/auth/logout/all")
+    assert logout.status_code == 200
+
+    revoked_at = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(
+                TokenSession.family_id == first_session_id
+            )
+        )
+    ).scalar_one()
+    assert revoked_at == time
+
+    sessions_revoked = (
+        await session.scalars(
+            select(TokenSession.revoked_at).where(TokenSession.user_id == user.id)
+        )
+    ).all()
+    assert len(sessions_revoked) == 3
+    for revoked in sessions_revoked:
+        assert revoked is not None
+
+    bystander = await user2.client.get("/v1/users/me")
+    assert bystander.status_code == 200

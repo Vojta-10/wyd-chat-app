@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Row, select
+from sqlalchemy import Row, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.session import TokenSession
@@ -42,3 +42,13 @@ async def check_token_session_active(
     ).one_or_none()
 
     return row
+
+
+async def revoke_users_every_session(
+    session: AsyncSession, user_id: UUID, now: datetime
+) -> None:
+    await session.execute(
+        update(TokenSession)
+        .where(TokenSession.user_id == user_id, TokenSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
