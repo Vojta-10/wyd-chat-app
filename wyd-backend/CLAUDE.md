@@ -64,9 +64,9 @@ wyd-backend/
 ├── app/
 │   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
 │   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, client IP (get_valid_client_ip), typed Annotated deps
-│   │                      # (planned: require_csrf, rate-limit deps)
+│   │                      # csrf_custom_header_validation (app-level, CSRF); (planned: rate-limit deps)
 │   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
-│   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes)
+│   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes, CSRF header name)
 │   │                      # (planned: logging.py in M6)
 │   ├── db/                # engine.py (engine + async_sessionmaker, created in the lifespan), base.py (DeclarativeBase + naming convention)
 │   ├── models/            # SQLAlchemy ORM models, one file per table (user.py, session.py, refresh_token.py, post.py…)
@@ -79,7 +79,7 @@ wyd-backend/
 │   ├── websockets/        # (planned, M3) connection manager, event envelope schemas, WS router, event handlers
 │   └── middleware/        # (planned, H1) security headers, request ID, body size limit
 ├── alembic/ + alembic.ini
-├── tests/                 # conftest.py, helpers.py; auth/, users/, posts/, repositories/, db/
+├── tests/                 # conftest.py, helpers.py; auth/, users/, posts/, repositories/, db/; app-wide test_csrf, test_config, test_dependencies, test_main
 ├── compose.yaml           # Postgres for tests
 ├── example.env            # every setting with dummy values, committed
 ├── .env                   # real secrets, NEVER committed
@@ -164,11 +164,11 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 - Cookies: `Secure`, `HttpOnly`, `SameSite=Lax`/`Strict`, never a `Domain` attribute (host-only; tests assert `domain == ""`).
   - Access cookie: `__Host-` prefix (requires `Secure`, **no** `Domain`, `Path=/`).
   - Refresh cookie (decided 2026-12-07): **`__Secure-`** prefix, `Path=/v1/auth`, so the browser sends it only to the auth routes (`/refresh`, `/login`, `/logout`, `/logout/all`), never to the rest of the API. Routes that don't need it stay outside `/v1/auth` (e.g. the sessions list lives at `/v1/sessions`). It can't be `__Host-`, because that prefix requires `Path=/`. `__Http-` would fit, but not every browser supports it (e.g. Safari), and where a prefix isn't supported it's only a name with no checks. Neither `__Secure-` nor `__Http-` forbids `Domain`, so keeping it host-only is the code's job.
-- CSRF *(decided 2026-12-11, being built on `feat/csrf`)*: **one global check** that rejects every unsafe method (`POST`/`PUT`/`PATCH`/`DELETE`) without a **required custom header**, with `403`. Why it works: an HTML form can't add a header, and a `fetch` with one must pass a CORS preflight, which only an allowlisted origin passes. So the header's strength *is* the exact CORS allowlist, which is why the allowlist is validated at startup in the same feature. Global instead of per-route so route #16 can't be forgotten (e.g. a body-less `POST` or an M4 `multipart` upload, both reachable by a plain form without a preflight).
+- CSRF *(decided and built 2026-12-11, `feat/csrf`)*: **one global check** that rejects every unsafe method (`POST`/`PUT`/`PATCH`/`DELETE`) without a **required custom header**, with `403`. Why it works: an HTML form can't add a header, and a `fetch` with one must pass a CORS preflight, which only an allowlisted origin passes. So the header's strength *is* the exact CORS allowlist, which is why the allowlist is validated at startup in the same feature. Global instead of per-route so route #16 can't be forgotten (e.g. a body-less `POST` or an M4 `multipart` upload, both reachable by a plain form without a preflight).
   - *How (decided 2026-12-11):* an **app-level dependency** (`FastAPI(dependencies=[...])`), not middleware: it shows up in OpenAPI and raises ordinary FastAPI exceptions. It reads the header through `APIKeyHeader(auto_error=False)`, only so OpenAPI declares it and Swagger's **Authorize** button can send it (the demo keeps working); it is not a credential and any non-empty value passes. Accepted side effects: FastAPI parses the body before dependencies run, so malformed JSON gets `422` before the `403`, and unknown paths get `404`; in both cases no handler runs. Preflights never reach it (`CORSMiddleware` answers them).
   - *Deferred to RP (decided 2026-12-11):* a signed double-submit token bound to `sid`, and Fetch Metadata (`Sec-Fetch-Site`). Until frontend and API share one origin, the token would be served by a CORS-readable endpoint (so a CORS mistake breaks it together with the header), and our own frontend sends `Sec-Fetch-Site: same-site`, the same value as an attacker on a sibling subdomain. Behind the proxy both become independent layers.
   - Out of scope for any CSRF defense: XSS on an allowed origin (it can read everything). That's CSP and escaping (H1 headers step).
-- CORS: explicit origin allowlist from `CORS_ORIGINS`, **never** `*`. Today: `allow_methods=["GET", "POST"]`, no credentials (there's no browser frontend yet). Rejecting `*` (and anything that isn't an exact origin `scheme://host[:port]`) at startup moves into the CSRF feature (decided 2026-12-11); `http` origins only when `ENVIRONMENT=dev`, `https` in prod. Each origin must already be in the exact form a browser sends (lowercase/punycode host, no default port), because Starlette compares strings; `*` is rejected anywhere in an origin. An empty list is allowed (decided 2026-12-11: Starlette then allows no origin, which fails closed). *F1:* `allow_credentials=True`, add `PATCH`/`PUT`/`DELETE`.
+- CORS: explicit origin allowlist from `CORS_ORIGINS`, **never** `*`. Today: `allow_methods=["GET", "POST"]`, no credentials (there's no browser frontend yet). Built 2026-12-11 (with CSRF): a `Settings` validator rejects `*` and anything that isn't an exact origin `scheme://host[:port]` at startup; `http` origins only when `ENVIRONMENT=dev`, `https` in prod. Each origin must already be in the exact form a browser sends (lowercase/punycode host, no default port), because Starlette compares strings; `*` is rejected anywhere in an origin. An empty list is allowed (decided 2026-12-11: Starlette then allows no origin, which fails closed). *F1:* `allow_credentials=True`, add `PATCH`/`PUT`/`DELETE`.
 - **Same-site gotcha (F1):** `SameSite` cookies are only sent if the frontend and API are on the *same site*. `wyd.pages.dev` → `wyd-api.onrender.com` is cross-site, and login silently breaks. Fix it with a custom domain (`app.example.com` + `api.example.com`) or a reverse proxy. This is a key lesson.
 
 **HTTP hardening [H1]**
@@ -254,8 +254,8 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
    - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
-   - CSRF ← **in progress** (`feat/csrf`): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
-   - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy
+   - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
+   - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy ← **next**
    - security headers, TrustedHost, and a body size limit
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
@@ -306,7 +306,7 @@ Before H1, test ideas were marked with `# TODO(test): …`; all of them are now 
 - `pytest` + `pytest-asyncio`, with httpx `AsyncClient` over the ASGI transport against the Postgres from `compose.yaml` (built with Alembic, not `create_all`, because of the triggers), and a transaction rollback per test. `conftest.py` refuses to run unless `TEST_DATABASE_URL` points at `db_testing` on localhost.
 - Every endpoint gets at least a happy-path test, an **authz-negative** test (wrong user or not logged in), and a **validation-negative** test.
 - WebSocket tests *(M3)* use Starlette's `TestClient.websocket_connect`.
-- **Security regression tests are mandatory:** refresh token reuse and IDOR *(exist)*; missing or invalid CSRF, rate limit triggers *(H1)*, bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
+- **Security regression tests are mandatory:** refresh token reuse, IDOR and missing CSRF header (unsafe-route sweep) *(exist)*; rate limit triggers *(H1)*, bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
 - Never run tests against the Neon database.
 
 ## Teaching reminders for Claude

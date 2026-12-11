@@ -12,9 +12,11 @@ This is a learning and portfolio project, built milestone by milestone with a st
 
 Released: posts, likes, a paginated feed, blocking and a posts visibility setting (`v0.2.0`), on top of M1's accounts (`v0.1.0`) and M0's walking skeleton (`v0.0.1`). Deployed on Railway.
 
-Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device; fixes from the first full security audit. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
+Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device; fixes from the first full security audit; CSRF protection (a required header on every state-changing request) and a startup check of the CORS allowlist. Next in H1: rate limits, security headers, the breached-password check, then CI.
 
 "cookie" means the access token cookie. "Optional" auth means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility). The access token lives 5–15 minutes; when it expires, `POST /v1/auth/refresh` gets a new one.
+
+**Every `POST`, `PUT`, `PATCH` and `DELETE` must send an `X-CSRF-Token` header** (any non-empty value), or it gets `403` before any handler or login check runs (see *CSRF and CORS* below). `GET` doesn't need it.
 
 | Endpoint | Auth | What it does |
 |---|---|---|
@@ -43,7 +45,7 @@ Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitlea
 | `GET /` | – | `{"message": "Hello World!"}` (placeholder) |
 | `GET /docs` | – | Interactive API docs (intentionally public until the frontend exists) |
 
-**Try it in Swagger UI:** `register` → `login` (the browser stores the cookie) → `POST /v1/posts/` with `{"description": "hello WYD"}` → `PUT /v1/posts/{post_id}/like` → `GET /v1/posts/?page_size=5`, then pass the returned `next_cursor` as `cursor` for the next page.
+**Try it in Swagger UI:** click **Authorize** and enter any value for `X-CSRF-Token` (Swagger then sends the header on every request), then `register` → `login` (the browser stores the cookie) → `POST /v1/posts/` with `{"description": "hello WYD"}` → `PUT /v1/posts/{post_id}/like` → `GET /v1/posts/?page_size=5`, then pass the returned `next_cursor` as `cursor` for the next page.
 
 Profile fields:
 
@@ -75,8 +77,8 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
 wyd-backend/
 ├── app/
 │   ├── main.py            # FastAPI app, lifespan, CORS, exception handlers, routers
-│   ├── dependencies.py    # get_db_session, get_current_user, current session id, client IP (format-checked), typed Annotated deps
-│   ├── core/              # config (settings), constants (cookie options),
+│   ├── dependencies.py    # get_db_session, get_current_user, current session id, client IP (format-checked), the global CSRF check, typed Annotated deps
+│   ├── core/              # config (settings), constants (cookie options, CSRF header name),
 │   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT, refresh token hashing)
 │   ├── db/                # base (DeclarativeBase + naming convention), engine (lifecycle)
 │   ├── models/            # SQLAlchemy ORM models
@@ -87,7 +89,7 @@ wyd-backend/
 │   ├── utils/             # DB error → domain error translation, shared validators
 │   └── scripts/           # dev tools (print_ddl: show the DDL the models generate)
 ├── alembic/               # migrations (async env.py)
-├── tests/                 # pytest suite: auth/, users/, posts/, repositories/, db/
+├── tests/                 # pytest suite: auth/, users/, posts/, repositories/, db/, plus app-wide tests (CSRF, config, dependencies, main)
 ├── compose.yaml           # Postgres for the tests
 ├── example.env            # every setting with dummy values (committed)
 ├── .env                   # real values (gitignored, never committed)
@@ -153,7 +155,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **`pool_pre_ping`.** Neon scales to zero and closes idle connections. Pre-ping tests each pooled connection on checkout (one extra round trip) instead of failing the first request after an idle period with `connection is closed`.
 - **No SQL parameters in logs.** The engine uses `hide_parameters=True`, so bound values (emails, password hashes) appear neither in the dev echo log nor in database error messages, which would otherwise end up in the production logs whenever an error isn't handled.
 - **Session per request.** `get_db_session` commits on success, rolls back on any exception (and re-raises), and always returns the connection to the pool.
-- **CORS allowlist from config.** Only listed frontend origins may read responses in a browser. CORS is a browser-enforced read protection, not server-side access control; CSRF protection is a separate layer (planned for H1).
+- **CORS allowlist from config.** Only listed frontend origins may read responses in a browser. CORS is a browser-enforced read protection, not server-side access control; CSRF protection is a separate layer (see *CSRF and CORS*).
 
 ### Accounts (M1)
 
@@ -210,6 +212,16 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Revocation:** logout (this session), log out on all devices, revoking one device from the sessions list, reuse detection, and logging in again from the same browser (revokes that browser's previous session, only if it belongs to the same user; this also kills a thief's session that was forked from it). Revoking never overwrites an existing `revoked_at`.
 - **Sessions list.** Shows device (parsed from the user agent on the server), the IP the session logged in from (stored once at login, not updated on refresh) and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
 
+### CSRF and CORS (H1)
+
+- **One global check.** An app-level dependency rejects every `POST`/`PUT`/`PATCH`/`DELETE` without an `X-CSRF-Token` header (`403`). Global, so a new route can't forget it; listing the *safe* methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`) means an unknown method needs the header too (fail closed).
+- **Why a header is enough today.** An HTML form can't set a custom header, and a `fetch` that sets one must pass a CORS preflight first, which only an allowlisted origin passes. So it blocks the attack `SameSite=Strict` can't: a page on a sibling subdomain (`evil.example.com` is *same-site* as `api.example.com`). The header carries no secret; its value doesn't matter.
+- **The allowlist is the real defense, so it's checked at startup.** `CORS_ORIGINS` must hold exact origins in the form a browser sends (`scheme://host[:port]`, lowercase host, no default port, no `*` anywhere), `https` only in production. Anything else stops the app from booting instead of silently allowing (or never matching) an origin.
+- **Declared in OpenAPI** through `APIKeyHeader`, so Swagger's **Authorize** button can send it. It is not a credential.
+- **Order of checks:** a malformed JSON body gets `422` and an unknown path `404` before the CSRF check; neither runs a handler. Logged out *and* without the header gets `403`, not `401`.
+- **Tested** by a sweep that takes every state-changing route from the app's OpenAPI schema (so a new route is covered automatically) and expects `403` without the header, plus a test that a rejected "log out on all devices" leaves the sessions alive.
+- **Later (reverse proxy, one origin):** a signed token bound to the session and Fetch Metadata (`Sec-Fetch-Site`) as independent layers. Today both would depend on the same CORS setup as the header.
+
 ## Deployment
 
 - **Railway** (Hobby plan) web service in the **EU West (Amsterdam)** region, auto-deploys from `main`. Moved from Render's free tier in M1 because its cold starts (up to a minute after idling) made the live demo unusable.
@@ -232,7 +244,7 @@ Being explicit about what is *not* done yet. Each item is scheduled for a milest
 | No password change or reset yet | A user whose password leaked can't change it. They can still end every session (log out on all devices, or revoke single sessions from the sessions list), but whoever knows the password can log in again | M5, together with step-up auth and email: change with the current password (revokes all sessions), reset by email, email verification |
 | Refresh reuse inside the grace window isn't detected. A rotated token presented again within `REFRESH_TOKEN_GRACE_WINDOW` seconds gets a `401` but doesn't revoke the session | If an attacker rotates a stolen refresh token and the victim's own refresh lands within those seconds, the victim is logged out and the theft isn't detected. The attacker's session is revoked as soon as the victim logs in again from that browser (login revokes the browser's previous session); until then it stays alive | Accepted: the price of not logging out users who refresh from two tabs at once. Kept short (3–30 s) |
 | No cleanup of dead sessions and refresh tokens | `sessions` and `refresh_tokens` grow forever: every refresh adds a row. Deleting replaced tokens too early would also break reuse detection, so a cleanup must only remove rows of sessions that are already dead | Later: a scheduled delete of expired/revoked sessions (cascades to their tokens); time-based partitioning considered for M7 |
-| No CSRF token | State-changing requests rely on the cookie's `SameSite=Strict`, which stops cross-site requests in modern browsers but not attacks from a same-site origin | H1 (in progress): one global check requiring a custom header on every unsafe method, plus the CORS allowlist validated at startup. A signed token and Fetch Metadata follow with the reverse proxy (one origin) |
+| CSRF protection is a single layer: a required custom header, whose strength is the CORS allowlist. No signed token, no Fetch Metadata | A wrong origin in `CORS_ORIGINS` (one that passes the startup format check), or an attacker controlling an allowlisted origin, defeats it. XSS on an allowed origin defeats any CSRF defense | With the reverse proxy (one origin): a signed token bound to the session, plus `Sec-Fetch-Site` |
 | No rate limiting | Register and login allow unlimited attempts (password guessing, email enumeration), and every attempt costs an Argon2 hash. Public profiles and the feed can be scraped. Posts and likes can be spammed. `/health` hits the database on every call | H1 |
 | Public profiles are readable without logging in | Anyone can check whether a username exists and see its join date and public profile fields (usernames are public by design). Only posts have a visibility setting | H1: rate limiting; a profile privacy setting is not scheduled |
 | Blocks and visibility only apply to the logged-in account | A blocked user who logs out, or registers a second account, can see `everybody` posts again. `logged-in` means "anyone with an account", and registration is open, so it is not private. Only `nobody` hides posts from everyone | Accepted: inherent to public content. To be explained in the UI (F1) |
@@ -242,7 +254,6 @@ Being explicit about what is *not* done yet. Each item is scheduled for a milest
 | `/docs` is public | Intentional: the live docs are the demo until the frontend exists | F1 |
 | One Neon role per branch with full privileges (no separate least-privilege app role vs. migration role) | A SQL injection or leaked app credential could run DDL | later |
 | The client IP is spoofable: behind Railway the app trusts `X-Forwarded-For` from everyone (`--forwarded-allow-ips="*"`) and uses its leftmost entry, which the client controls | None today: no logic uses the client IP, only the access logs and the sessions list record whatever IP a client claims. Only its format is checked: a value that isn't a plain IP address (garbage, a CIDR range, an IPv6 zone id) is stored as `NULL` instead of failing the login (fixed 2026-12-11; the IP is display-only, so rejecting the login would protect nothing). Per-IP rate limiting built on it would be trivially bypassed (a new fake IP per request) | H1, before per-IP rate limiting: take the IP from an entry or header the client can't control |
-| CORS settings don't reject a wildcard origin (`CORS_ORIGINS=["*"]`) | None today (credentials aren't allowed). Once F1 enables `allow_credentials`, Starlette answers a wildcard by reflecting *any* origin, so a config mistake would let every website read logged-in responses | H1 (in progress, part of CSRF): reject `*` and anything that isn't an exact origin at startup (fail closed) |
 | Unhandled errors return plain-text `Internal Server Error` instead of the JSON `{"detail": …}` shape | No leak (no stack traces), but clients must handle two error formats | H1 / M6 |
 | No CI yet, and no dependency audit (`pip-audit`) or `bandit` | Tests, strict mypy and gitleaks run locally (pre-commit hooks), but nothing enforces them on a PR, and a known-vulnerable dependency would go unnoticed | H1 step 4: GitHub Actions on every PR + branch protection |
 | Register reveals whether an email is already registered (`409`), so emails can be enumerated. Login itself is enumeration-safe | Anyone can check whether an email has an account. Rate limiting (H1) only slows this down | Fix: a generic register response plus an activation email. Needs email sending (not scheduled yet) |
