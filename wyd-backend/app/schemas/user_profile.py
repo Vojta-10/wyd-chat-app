@@ -11,7 +11,7 @@ from pydantic import (
 )
 
 from app.core.constants import AllowedPostsVisibility, AllowedThemes
-from app.utils.validations import reject_control_chars
+from app.utils.validations import normalize_line_breaks, reject_control_chars
 
 type AccentColor = Annotated[
     str,
@@ -74,7 +74,7 @@ class UserProfilePatch(BaseModel):
         if v is None:
             return ""
         if isinstance(v, str):
-            v = v.replace("\r\n", "\n")
+            v = normalize_line_breaks(v)
         return v
 
     @field_validator("theme", mode="before")

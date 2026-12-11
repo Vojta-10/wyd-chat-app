@@ -63,6 +63,17 @@ async def test_create_new_post_new_line_normalize(login: LoginUser) -> None:
     assert response.json()["description"] == "ahoj\nahoj\nahoj"
 
 
+async def test_create_new_post_unicode_line_separators_normalize(
+    login: LoginUser,
+) -> None:
+    user = await login(username="Vojta123", email="vojta@example.com")
+    response = await user.client.post(
+        "/v1/posts/", json={"description": "ahoj\u2028ahoj\u2029ahoj"}
+    )
+    assert response.status_code == 201
+    assert response.json()["description"] == "ahoj\nahoj\nahoj"
+
+
 async def test_create_new_post(login: LoginUser) -> None:
     user = await login(username="Vojta123", email="vojta@example.com")
     response = await user.client.post("/v1/posts/", json={"description": "a" * 256})
