@@ -128,10 +128,11 @@ async def client_factory_fixture(
 
     clients: list[AsyncClient] = []
 
-    def _create_client() -> AsyncClient:
+    def _create_client(client_host: str = "127.0.0.1") -> AsyncClient:
 
         client = AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://127.0.0.1"
+            transport=ASGITransport(app=app, client=(client_host, 123)),
+            base_url="https://127.0.0.1",
         )
         clients.append(client)
         return client

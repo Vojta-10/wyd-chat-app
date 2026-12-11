@@ -10,6 +10,7 @@ from app.core.constants import ACCESS_COOKIE_NAME
 from app.core.exceptions import InactiveAccount, InvalidToken
 from app.models.user import User
 from app.services.auth import get_user_session_id_from_access_token
+from app.utils.validations import parse_ip_address
 
 
 async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
@@ -28,6 +29,14 @@ SessionDep = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 
 GetSettingsDep = Annotated[Settings, Depends(get_settings)]
 type GetAccessToken = Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)]
+
+
+async def get_valid_client_ip(
+    request: Request,
+) -> str | None:
+    if request.client is None:
+        return None
+    return parse_ip_address(request.client.host)
 
 
 async def get_current_user(
@@ -74,3 +83,4 @@ type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
     User | None, Depends(get_current_user_optional)
 ]
+type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip)]

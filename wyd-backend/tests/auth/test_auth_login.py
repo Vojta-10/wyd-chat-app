@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from secrets import token_urlsafe
 
 from argon2 import PasswordHasher
@@ -417,3 +418,62 @@ async def test_auth_login_already_revoked_previous_session_keeps_revoked_at(
         )
     ).scalar_one()
     assert revoked_at == first_revoked_at
+
+
+# The client IP is display-only, so a host that isn't a plain IP is stored as
+# NULL instead of failing the login (or reaching the INET column as a 500).
+@mark.parametrize(
+    "client_host, expected_ip",
+    [
+        ("not-an-ip", None),
+        # what some proxies write into X-Forwarded-For
+        ("unknown", None),
+        ("", None),
+        # a network, not an address: INET would accept and store it as one
+        ("1.2.3.4/24", None),
+        # ipaddress accepts an IPv6 zone id, INET rejects it
+        ("fe80::1%eth0", None),
+        # real addresses must still be stored
+        ("203.0.113.7", ip_address("203.0.113.7")),
+        ("2001:db8::1", ip_address("2001:db8::1")),
+        ("::ffff:203.0.113.7", ip_address("::ffff:203.0.113.7")),
+    ],
+    ids=[
+        "garbage",
+        "unknown",
+        "empty",
+        "cidr",
+        "ipv6-zone-id",
+        "ipv4",
+        "ipv6",
+        "ipv4-mapped-ipv6",
+    ],
+)
+async def test_auth_login_ip(
+    create_client: ClientFactory,
+    session: AsyncSession,
+    client_host: str,
+    expected_ip: IPv4Address | IPv6Address | None,
+) -> None:
+    client = create_client(client_host=client_host)
+    register = await client.post(
+        "/v1/auth/register",
+        json={
+            "username": "vojta123",
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+        },
+    )
+    assert register.status_code == 201
+
+    login = await client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert login.status_code == 200
+    token_session_ip = (
+        await session.scalars(
+            select(TokenSession.ip).where(TokenSession.user_id == login.json()["id"])
+        )
+    ).one()
+    assert token_session_ip == expected_ip

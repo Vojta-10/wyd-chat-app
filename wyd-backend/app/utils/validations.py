@@ -1,3 +1,4 @@
+import ipaddress
 import unicodedata
 
 from pydantic import AfterValidator
@@ -21,3 +22,17 @@ def username_not_reserved(reserved_names: list[str]) -> AfterValidator:
         return username
 
     return AfterValidator(_validator)
+
+
+def parse_ip_address(host: str) -> str | None:
+    try:
+        valid_ip = ipaddress.ip_address(host)
+        if (
+            isinstance(valid_ip, ipaddress.IPv6Address)
+            and valid_ip.scope_id is not None
+        ):
+            raise ValueError
+        return str(valid_ip)
+
+    except ValueError:
+        return None

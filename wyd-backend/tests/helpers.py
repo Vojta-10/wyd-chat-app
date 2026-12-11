@@ -24,7 +24,6 @@ from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
 
-type ClientFactory = Callable[[], AsyncClient]
 type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
 type SessionFactory = async_sessionmaker[AsyncSession]
 type PostType = tuple[PostPublic, UserResponse]
@@ -41,6 +40,10 @@ class LoginUser(Protocol):
     async def __call__(
         self, *, username: str, password: str = TEST_PASSWORD, email: str
     ) -> UserResponse: ...
+
+
+class ClientFactory(Protocol):
+    def __call__(self, *, client_host: str = "127.0.0.1") -> AsyncClient: ...
 
 
 async def get_like_count(post_id: UUID, session: AsyncSession) -> int:

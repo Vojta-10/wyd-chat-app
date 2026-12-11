@@ -68,7 +68,6 @@ async def login_account(
     refresh_token: str | None,
 ) -> tuple[User, str, str]:
     user = await get_user_by_email(session, payload.email)
-
     if user is None:
         await hash_password(DUMMY_HASH_PASSWORD)
         raise InvalidCredentials()
