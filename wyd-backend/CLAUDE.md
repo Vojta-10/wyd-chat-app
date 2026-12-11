@@ -135,7 +135,7 @@ The README keeps a **"Known security gaps"** list. Being honest about what isn't
 **Passwords [M1; HIBP check in H1]**
 - Argon2id with OWASP-recommended parameters; rehash on login when the parameters change.
 - Length 12–128, no composition rules, and a breached-password check via the HIBP k-anonymity API.
-- No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash).
+- No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash). Password fields reject lone surrogates (category `Cs`) in the schema, so input that Argon2 can't encode is rejected before the email lookup, with the same `422` for every email (decided 2026-12-11). Only `Cs`: login must never be stricter than any rule register ever had, and register never filtered other characters.
 
 **Tokens and sessions [M1: access JWT only; H1: everything else, built 2026-12-07 to 2026-12-10]**
 
@@ -171,11 +171,14 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 **HTTP hardening [H1]**
 - Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
+  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a plain IP (garbage, CIDR, IPv6 zone id, which `INET` rejects) becomes `NULL`. Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected. Still open for the rate-limits step: *which* `X-Forwarded-For` entry to trust (today the leftmost, client-controlled one). Reading the raw header ourselves is a candidate then, because of the trust decision.
 - Disable `/docs` in production once the frontend exists (F1). Until then the live docs *are* the demo.
 - Errors: never send stack traces or internal details to the client. Use consistent error response shapes (baseline).
+  - Built 2026-12-11: our own `RequestValidationError` handler returns `{"detail": [{loc, msg, type}]}` and never the raw `input` (the default echoed passwords and crashed on lone surrogates).
 
 **Input and authorization [baseline, always]**
 - Pydantic with `extra="forbid"`, a length limit on every string, and strict types where it makes sense.
+- Display text (decided 2026-12-11): single-line fields reject `C*` plus `Zl`/`Zp` (U+2028/U+2029); multi-line fields (bio, post description) normalise `\r\n`, U+2028 and U+2029 to `\n` through one shared helper (`normalize_line_breaks`) and reject the rest.
 - Only the ORM or bound parameters. **Never** build SQL with f-strings.
 - **AuthZ in services.** Every resource access checks ownership, membership, or role (IDOR prevention). Blocked users can't DM or see each other's content.
 - Negative cases like "user B cannot read user A's conversation" need tests, written together with the feature.
@@ -246,6 +249,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - ✅ a sessions list (+ revoking one session) and "log out all devices"
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
+   - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
    - CSRF ← **next**
    - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy
