@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from ipaddress import IPv4Address, IPv6Address, ip_address
@@ -19,6 +20,8 @@ from app.core.security import ph
 from app.models.session import TokenSession
 from app.models.user import User
 from tests.helpers import (
+    JSON_HEADERS,
+    LONE_SURROGATE,
     TEST_PASSWORD,
     ClientFactory,
     LoginUser,
@@ -477,3 +480,28 @@ async def test_auth_login_ip(
         )
     ).one()
     assert token_session_ip == expected_ip
+
+
+# Security audit 2026-12-10: argon2 encodes the password to UTF-8 only on the
+# registered-email branch, so a lone surrogate gave 500 for a registered email
+# and 401 for an unknown one, an oracle for which emails exist.
+async def test_auth_login_lone_surrogate_same_response_for_unknown_email(
+    login: LoginUser, create_client: ClientFactory
+) -> None:
+    await login(username="vojta123", email="vojta123@example.com")
+    client = create_client()
+    password = f"{TEST_PASSWORD}{LONE_SURROGATE}"
+
+    registered = await client.post(
+        "/v1/auth/login",
+        content=json.dumps({"email": "vojta123@example.com", "password": password}),
+        headers=JSON_HEADERS,
+    )
+    unknown = await client.post(
+        "/v1/auth/login",
+        content=json.dumps({"email": "nobody@example.com", "password": password}),
+        headers=JSON_HEADERS,
+    )
+    assert registered.status_code == 422
+    assert unknown.status_code == 422
+    assert registered.json() == unknown.json()

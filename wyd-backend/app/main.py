@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
@@ -27,6 +28,7 @@ from app.core.exceptions import (
     session_not_found_error_handler,
     user_not_found_handler,
     username_taken_handler,
+    validation_exception_handler,
 )
 from app.db.engine import initialize
 from app.dependencies import SessionDep
@@ -62,6 +64,7 @@ app.add_exception_handler(PostNotFound, post_not_found_handler)
 app.add_exception_handler(PostForbiddenToAccess, post_forbidden_to_access_handler)
 app.add_exception_handler(BlockSelfError, block_self_error_handler)
 app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
 
 @app.get("/")

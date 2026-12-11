@@ -1,7 +1,7 @@
 import ipaddress
 import unicodedata
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, SecretStr
 
 
 def reject_control_chars(exempt_chars: frozenset[str] = frozenset()) -> AfterValidator:
@@ -9,6 +9,17 @@ def reject_control_chars(exempt_chars: frozenset[str] = frozenset()) -> AfterVal
         categories = [(char, unicodedata.category(char)) for char in value]
         for char, category in categories:
             if category.startswith("C") and char not in exempt_chars:
+                raise ValueError("Contains invalid characters")
+        return value
+
+    return AfterValidator(_validator)
+
+
+def reject_cs_category_chars() -> AfterValidator:
+    def _validator(value: SecretStr) -> SecretStr:
+        categories = [(unicodedata.category(char)) for char in value.get_secret_value()]
+        for category in categories:
+            if category.startswith("Cs"):
                 raise ValueError("Contains invalid characters")
         return value
 

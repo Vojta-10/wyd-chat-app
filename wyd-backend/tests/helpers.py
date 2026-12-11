@@ -24,6 +24,13 @@ from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
 
+# A lone surrogate is a valid Python str but can't be encoded as UTF-8, so
+# httpx's json= refuses it. Send json.dumps(payload) as content instead: it
+# escapes the surrogate as the ASCII text \ud800, the same bytes an attacker
+# sends, and the server's JSON parser turns it back into the surrogate.
+LONE_SURROGATE = "\ud800"
+JSON_HEADERS = {"Content-Type": "application/json"}
+
 type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
 type SessionFactory = async_sessionmaker[AsyncSession]
 type PostType = tuple[PostPublic, UserResponse]

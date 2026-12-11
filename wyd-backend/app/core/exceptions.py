@@ -1,4 +1,5 @@
 from fastapi import Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
@@ -134,4 +135,24 @@ async def session_not_found_error_handler(
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
         content={"detail": "Session not found"},
+    )
+
+
+async def validation_exception_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    if not isinstance(exc, RequestValidationError):
+        raise exc
+    message: dict[str, list[dict[str, str]]] = {"detail": []}
+    for error in exc.errors():
+        message["detail"].append(
+            {
+                "loc": error["loc"],
+                "type": error["type"],
+                "msg": error["msg"],
+            }
+        )
+    return JSONResponse(
+        message,
+        status_code=422,
     )

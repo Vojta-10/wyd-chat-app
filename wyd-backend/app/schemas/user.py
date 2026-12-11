@@ -12,7 +12,7 @@ from pydantic import (
 )
 
 from app.schemas.user_profile import UserProfilePublicBase, UserProfileSelfBase
-from app.utils.validations import username_not_reserved
+from app.utils.validations import reject_cs_category_chars, username_not_reserved
 
 reserved_usernames = [
     "search",
@@ -26,6 +26,7 @@ reserved_usernames = [
     "block",
 ]
 username_constraint = Field(min_length=5, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+type PwdType = Annotated[SecretStr, reject_cs_category_chars()]
 
 
 class UserBase(BaseModel):
@@ -38,12 +39,12 @@ class UserBase(BaseModel):
 
 class UserAuthBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    password: SecretStr = Field(max_length=128)
+    password: PwdType = Field(max_length=128)
     email: EmailStr = Field(max_length=254)
 
 
 class UserCreate(UserBase, UserAuthBase):
-    password: SecretStr = Field(min_length=12, max_length=128)
+    password: PwdType = Field(min_length=12, max_length=128)
 
 
 class UserLogin(UserAuthBase):
