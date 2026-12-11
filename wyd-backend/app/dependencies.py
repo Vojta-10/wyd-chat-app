@@ -3,14 +3,24 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Cookie, Depends, Request
+from fastapi.exceptions import HTTPException
+from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.constants import ACCESS_COOKIE_NAME
+from app.core.constants import ACCESS_COOKIE_NAME, CSRF_HEADER_NAME
 from app.core.exceptions import InactiveAccount, InvalidToken
 from app.models.user import User
 from app.services.auth import get_user_session_id_from_access_token
 from app.utils.validations import parse_ip_address
+
+header_schema = APIKeyHeader(
+    name=CSRF_HEADER_NAME,
+    description="A custom request header, for csrf protection. Forces a preflight on every unsafe route.",  # noqa: E501
+    auto_error=False,
+)
+
+SAFE_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE"]
 
 
 async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
@@ -76,6 +86,13 @@ async def get_current_user_optional(
     except InvalidToken, InactiveAccount:
         return None
     return user
+
+
+async def csrf_custom_header_validation(
+    request: Request, csrf_header: Annotated[str | None, Depends(header_schema)] = None
+) -> None:
+    if request.method not in SAFE_METHODS and csrf_header is None:
+        raise HTTPException(status_code=403, detail=f"{CSRF_HEADER_NAME} not present")
 
 
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]

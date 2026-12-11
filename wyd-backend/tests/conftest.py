@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 from app.schemas.post import PostPublic
 from tests.helpers import (
+    CSRF_HEADERS,
     TEST_PASSWORD,
     ClientFactory,
     LoginUser,
@@ -128,11 +129,15 @@ async def client_factory_fixture(
 
     clients: list[AsyncClient] = []
 
-    def _create_client(client_host: str = "127.0.0.1") -> AsyncClient:
-
+    def _create_client(
+        *, client_host: str = "127.0.0.1", csrf_header: bool = True
+    ) -> AsyncClient:
+        # Every client sends the CSRF header unless a test opts out to prove the
+        # check rejects requests without it.
         client = AsyncClient(
             transport=ASGITransport(app=app, client=(client_host, 123)),
             base_url="https://127.0.0.1",
+            headers=CSRF_HEADERS if csrf_header else None,
         )
         clients.append(client)
         return client

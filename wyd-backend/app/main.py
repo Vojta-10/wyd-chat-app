@@ -1,12 +1,13 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.constants import CSRF_HEADER_NAME
 from app.core.exceptions import (
     BlockSelfError,
     EmailAlreadyRegistered,
@@ -31,7 +32,7 @@ from app.core.exceptions import (
     validation_exception_handler,
 )
 from app.db.engine import initialize
-from app.dependencies import SessionDep
+from app.dependencies import SessionDep, csrf_custom_header_validation
 from app.routes.v1.auth_route import auth_router
 from app.routes.v1.posts_route import posts_router
 from app.routes.v1.sessions_route import sessions_router
@@ -46,12 +47,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(csrf_custom_header_validation)])
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().CORS_ORIGINS,
     allow_methods=["GET", "POST"],
+    # Without it, our own frontend's preflight for the CSRF header would fail.
+    allow_headers=[CSRF_HEADER_NAME],
 )
 
 app.add_exception_handler(InvalidCredentials, invalid_credentials_handler)
