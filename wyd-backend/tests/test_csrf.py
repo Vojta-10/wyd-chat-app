@@ -1,8 +1,25 @@
+from fastapi.openapi.utils import get_openapi
+from pytest import mark
+
 from app.core.config import get_settings
 from app.core.constants import CSRF_HEADER_NAME
-from tests.helpers import ClientFactory
+from app.main import app
+from tests.helpers import CSRF_HEADERS, ClientFactory, LoginUser
 
 ATTACKER_ORIGIN = "https://evil.example.com"
+
+openapi_schema = get_openapi(
+    title=app.title,
+    version=app.version,
+    routes=app.routes,
+)
+
+non_get_route_list = [
+    (method.upper(), path)
+    for path, methods in openapi_schema.get("paths", {}).items()
+    for method in methods
+    if method.lower() != "get"
+]
 
 
 def _preflight_headers(origin: str) -> dict[str, str]:
@@ -11,6 +28,27 @@ def _preflight_headers(origin: str) -> dict[str, str]:
         "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Headers": CSRF_HEADER_NAME.lower(),
     }
+
+
+def test_csrf_non_get_api_routes_non_empty() -> None:
+    assert len(non_get_route_list) != 0
+
+
+async def test_csrf_no_state_changed(login: LoginUser) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    user.client.headers.pop(CSRF_HEADER_NAME)
+    response = await user.client.post("/v1/auth/logout/all")
+    assert response.status_code == 403
+
+    session_live = await user.client.get("/v1/users/me", headers=CSRF_HEADERS)
+    assert session_live.status_code == 200
+
+    user.client.headers[CSRF_HEADER_NAME] = "1"
+    response = await user.client.post("/v1/auth/logout/all")
+    assert response.status_code == 200
+
+    session_dead = await user.client.get("/v1/users/me", headers=CSRF_HEADERS)
+    assert session_dead.status_code == 401
 
 
 # Our own frontend must be able to send the header: its preflight has to pass.
@@ -78,3 +116,31 @@ async def test_csrf_header_is_declared_in_openapi(
     assert operations
     for operation in operations:
         assert {scheme_name: []} in operation.get("security", [])
+
+
+@mark.parametrize("method, route", non_get_route_list)
+async def test_csrf_each_unsafe_route_403_without_csrf_header(
+    create_client: ClientFactory, route: str, method: str
+) -> None:
+    client = create_client(csrf_header=False)
+
+    response = await client.request(method=method, url=route)
+    assert response.status_code == 403
+    assert response.json()["detail"] == f"{CSRF_HEADER_NAME} not present"
+
+
+# An empty value counts as missing. Only APIKeyHeader's `if not api_key`
+# guarantees that: a plain `Header()` would hand the check `""`, not `None`.
+async def test_csrf_empty_header_value_403(create_client: ClientFactory) -> None:
+    client = create_client(csrf_header=False)
+
+    response = await client.post("/v1/auth/logout", headers={CSRF_HEADER_NAME: ""})
+    assert response.status_code == 403
+    assert response.json()["detail"] == f"{CSRF_HEADER_NAME} not present"
+
+
+async def test_csrf_get_request_no_header_200(create_client: ClientFactory) -> None:
+    client = create_client(csrf_header=False)
+
+    response = await client.get("/v1/posts/")
+    assert response.status_code == 200
