@@ -59,3 +59,6 @@ Temporary Items
 
 # security-audit skill: throwaway probe tests (deleted after each run; ignored as a safety net)
 wyd-backend/tests/_probe_*.py
+
+# Feature specs: local working documents (see specs/README.md)
+/specs/
