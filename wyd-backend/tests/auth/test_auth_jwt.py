@@ -5,12 +5,18 @@ from typing import Any
 from httpx import AsyncClient
 from jwt import decode
 from pytest import mark, param
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.constants import ACCESS_COOKIE_NAME, ACCESS_TOKEN_AUDIENCE, ISSUER
-from app.core.security import JWT_ENCODING_ALGORITHM
+from app.core.constants import (
+    ACCESS_COOKIE_NAME,
+    ACCESS_TOKEN_AUDIENCE,
+    ISSUER,
+    REFRESH_COOKIE_NAME,
+)
+from app.core.security import JWT_ENCODING_ALGORITHM, hash_refresh_token
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from tests.helpers import (
     TEST_PASSWORD,
@@ -198,6 +204,32 @@ async def test_auth_jwt_inactive_user_403(
     response = await client.get("/v1/users/me")
     assert response.status_code == 403
     assert response.json() == {"detail": "Account is inactive"}
+
+
+async def test_auth_jwt_sid_belongs_to_different_user(
+    login: LoginUser, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    attacker = await login(username="vojta321", email="vojta321@example.com")
+    attacker_hash = attacker.client.cookies.get(name=REFRESH_COOKIE_NAME)
+    assert attacker_hash is not None
+    attacker_session_id = (
+        await session.scalars(
+            select(RefreshToken.session_id).where(
+                RefreshToken.token_hash == hash_refresh_token(attacker_hash)
+            )
+        )
+    ).one()
+    user.client.cookies.set(
+        name=ACCESS_COOKIE_NAME,
+        value=create_access_token_test_tool(
+            user_id=str(user.id), sid=str(attacker_session_id)
+        ),
+    )
+
+    response = await user.client.get("/v1/users/me")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid token"}
 
 
 async def _feed_setup(login: LoginUser) -> UserResponse:

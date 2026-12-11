@@ -48,12 +48,13 @@ async def get_all_users_active_sessions(
 
 
 async def check_token_session_active(
-    session: AsyncSession, session_id: UUID, now: datetime
+    session: AsyncSession, session_id: UUID, user_id: UUID, now: datetime
 ) -> TokenSession | None:
     row = (
         await session.execute(
             select(TokenSession).where(
                 TokenSession.family_id == session_id,
+                TokenSession.user_id == user_id,
                 TokenSession.revoked_at.is_(None),
                 TokenSession.absolute_expiry > now,
                 TokenSession.slide_timeout_deadline > now,

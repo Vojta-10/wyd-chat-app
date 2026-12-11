@@ -129,7 +129,7 @@ async def get_user_session_id_from_access_token(
     if not user.is_active:
         raise InactiveAccount()
     now = datetime.now(UTC)
-    token_session = await check_token_session_active(session, session_id, now)
+    token_session = await check_token_session_active(session, session_id, user.id, now)
     if token_session is None:
         raise InvalidToken()
 
