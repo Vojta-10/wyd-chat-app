@@ -63,7 +63,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 wyd-backend/
 ├── app/
 │   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
-│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, typed Annotated deps
+│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, client IP (get_valid_client_ip), typed Annotated deps
 │   │                      # (planned: require_csrf, rate-limit deps)
 │   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
 │   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes)
@@ -171,7 +171,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 **HTTP hardening [H1]**
 - Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
-  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a plain IP (garbage, CIDR, IPv6 zone id, which `INET` rejects) becomes `NULL`. Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected. Still open for the rate-limits step: *which* `X-Forwarded-For` entry to trust (today the leftmost, client-controlled one). Reading the raw header ourselves is a candidate then, because of the trust decision.
+  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a single host address becomes `NULL`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it). Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected. Still open for the rate-limits step: *which* `X-Forwarded-For` entry to trust (today the leftmost, client-controlled one). Reading the raw header ourselves is a candidate then, because of the trust decision.
 - Disable `/docs` in production once the frontend exists (F1). Until then the live docs *are* the demo.
 - Errors: never send stack traces or internal details to the client. Use consistent error response shapes (baseline).
   - Built 2026-12-11: our own `RequestValidationError` handler returns `{"detail": [{loc, msg, type}]}` and never the raw `input` (the default echoed passwords and crashed on lone surrogates).

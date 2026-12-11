@@ -12,7 +12,7 @@ This is a learning and portfolio project, built milestone by milestone with a st
 
 Released: posts, likes, a paginated feed, blocking and a posts visibility setting (`v0.2.0`), on top of M1's accounts (`v0.1.0`) and M0's walking skeleton (`v0.0.1`). Deployed on Railway.
 
-Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
+Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device; fixes from the first full security audit. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
 
 "cookie" means the access token cookie. "Optional" auth means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility). The access token lives 5–15 minutes; when it expires, `POST /v1/auth/refresh` gets a new one.
 
@@ -23,7 +23,7 @@ Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitlea
 | `POST /v1/auth/refresh` | refresh cookie | Rotate the refresh token and issue a new access token (both cookies reset), `204`. `401` if the token is missing, unknown, expired, revoked, or was already rotated (inside the grace window: just `401`; after it: reuse, so the whole session is revoked). `403` for a deactivated account |
 | `POST /v1/auth/logout` | – | Revoke this browser's session (from its refresh cookie, if any) and delete both cookies. Always succeeds |
 | `POST /v1/auth/logout/all` | cookie | Revoke every session of your account (all devices) and delete both cookies |
-| `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip`, `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
+| `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip` (where the session logged in; `null` if that wasn't a valid IP address), `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
 | `DELETE /v1/sessions/{session_id}` | cookie | Revoke one of your sessions (`204`), including the current one. `404` if it doesn't exist, isn't yours or is already revoked |
 | `GET /v1/users/me` | cookie | Your own account (including email) with your full profile (including theme) |
 | `PATCH /v1/users/me` | cookie | Change your username |
@@ -49,11 +49,12 @@ Profile fields:
 
 | Field | Rules | Visible to |
 |---|---|---|
-| `display_name` | 1–64 characters after trimming, no control or format characters. Starts as your username. Can't be `null` | everyone |
-| `bio` | Up to 128 characters, line breaks allowed. `null` clears it | everyone |
-| `pronouns` | Up to 16 characters. `null` clears it | everyone |
+| `display_name` | 1–64 characters after trimming, no control or format characters and no Unicode line/paragraph separators (U+2028/U+2029). Starts as your username. Can't be `null` | everyone |
+| `bio` | Up to 128 characters, line breaks allowed (`\r\n`, U+2028 and U+2029 are stored as `\n`). `null` clears it | everyone |
+| `pronouns` | Up to 16 characters, same character rules as `display_name`. `null` clears it | everyone |
 | `accent_color` | Hex color `#RRGGBB`, stored uppercase. `null` means the app default | everyone |
 | `theme` | `light`, `dark` or `system` (default). `null` resets it to `system` | only you |
+| `visibility` | Who can see your posts: `everybody` (default), `logged-in` or `nobody`. Can't be `null` | only you |
 
 ## Stack
 
@@ -74,7 +75,7 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
 wyd-backend/
 ├── app/
 │   ├── main.py            # FastAPI app, lifespan, CORS, exception handlers, routers
-│   ├── dependencies.py    # get_db_session, get_current_user, current session id, typed Annotated deps
+│   ├── dependencies.py    # get_db_session, get_current_user, current session id, client IP (format-checked), typed Annotated deps
 │   ├── core/              # config (settings), constants (cookie options),
 │   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT, refresh token hashing)
 │   ├── db/                # base (DeclarativeBase + naming convention), engine (lifecycle)
@@ -164,7 +165,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **JWT access token** (HS256) in a `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`. Decoding pins the algorithm and requires `exp`, `iat`, `iss`, `aud`, `sub`, `jti` and `sid` (`sid` since H1, see Sessions below). `sub` is parsed into a UUID at that boundary, so a malformed token is a `401`, never a `500`. The cookie attributes live in one shared constant, so setting and deleting the cookie can't drift apart.
 - **Mass-assignment protection** on `PATCH /users/me`: the schema rejects unknown fields (`extra="forbid"` → `422`), only fields the client actually sent are applied (`exclude_unset`), and the repository enforces its own allowlist of updatable columns. Email and password changes are deliberately not part of this endpoint (they will need re-authentication).
 - **Public profiles hide inactive accounts.** A deactivated user gets the same `404` as a username that doesn't exist, on the profile and on block/unblock. The public schema exposes only `id`, `username`, `created_at` and the public profile fields.
-- **Validation errors (`422`)** go through our own handler and return `{"detail": [{"loc", "msg", "type"}]}`: FastAPI's default shape without the raw `input`. The default echoed each rejected value, which sent a too-short or too-long password back in plain text, and turned any `422` containing a lone surrogate into a `500` (fixed 2026-12-11).
+- **Validation errors (`422`)** go through our own handler and return `{"detail": [{"loc", "msg", "type"}]}`: FastAPI's default shape without the raw `input` and the `ctx` details. The default echoed each rejected value, which sent a too-short or too-long password back in plain text, and turned any `422` containing a lone surrogate into a `500` (fixed 2026-12-11).
 - **Layering.** Services raise domain exceptions (`UsernameTaken`, `InvalidCredentials`, `UserNotFound`, …); handlers in `core/exceptions.py` map them to HTTP responses. ORM models never leave the API: every route has a `response_model`, so fields like `hashed_password` can't leak.
 
 ### Profiles (M1)
@@ -207,7 +208,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Reuse detection.** A replaced token that comes back after the grace window revokes the whole session: the server can't tell whether the user or a thief sent it, so both lose it. The revoke is committed before the `401`, so the error's rollback can't undo it. Inside the grace window (a few seconds, two tabs refreshing at once) it's just a `401` and the tab retries with the new cookie.
 - **Two deadlines.** A 30-day absolute lifetime fixed at login, plus a 7-day idle timeout that every refresh pushes forward. Either one ending means logging in again.
 - **Revocation:** logout (this session), log out on all devices, revoking one device from the sessions list, reuse detection, and logging in again from the same browser (revokes that browser's previous session, only if it belongs to the same user; this also kills a thief's session that was forked from it). Revoking never overwrites an existing `revoked_at`.
-- **Sessions list.** Shows device (parsed from the user agent on the server), IP and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
+- **Sessions list.** Shows device (parsed from the user agent on the server), the IP the session logged in from (stored once at login, not updated on refresh) and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
 
 ## Deployment
 
