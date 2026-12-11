@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.constants import (
     ACCESS_TOKEN_AUDIENCE,
+    CSRF_HEADER_NAME,
     ISSUER,
     SESSION_ABSOLUTE_LIFETIME,
     SESSION_IDLE_TIMEOUT,
@@ -49,8 +50,15 @@ class LoginUser(Protocol):
     ) -> UserResponse: ...
 
 
+# Any non-empty value passes the CSRF check: the protection is the preflight a
+# custom header forces in a browser, not the value.
+CSRF_HEADERS = {CSRF_HEADER_NAME: "1"}
+
+
 class ClientFactory(Protocol):
-    def __call__(self, *, client_host: str = "127.0.0.1") -> AsyncClient: ...
+    def __call__(
+        self, *, client_host: str = "127.0.0.1", csrf_header: bool = True
+    ) -> AsyncClient: ...
 
 
 async def get_like_count(post_id: UUID, session: AsyncSession) -> int:
