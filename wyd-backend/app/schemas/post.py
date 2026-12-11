@@ -10,12 +10,12 @@ from pydantic import (
     field_validator,
 )
 
-from app.utils.validations import reject_control_chars
+from app.utils.validations import normalize_line_breaks, reject_control_chars
 
 
 def normalize_new_lines(v: Any) -> Any:
     if isinstance(v, str):
-        v = v.replace("\r\n", "\n")
+        v = normalize_line_breaks(v)
     return v
 
 

@@ -12,7 +12,7 @@ This is a learning and portfolio project, built milestone by milestone with a st
 
 Released: posts, likes, a paginated feed, blocking and a posts visibility setting (`v0.2.0`), on top of M1's accounts (`v0.1.0`) and M0's walking skeleton (`v0.0.1`). Deployed on Railway.
 
-Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
+Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitleaks; a pytest suite against a local Postgres; server-side sessions with a short-lived access token, rotating refresh tokens with reuse detection, logout and "log out on all devices", and a sessions list where you can revoke a single device; fixes from the first full security audit. Next in H1: CSRF, rate limits, security headers, the breached-password check, then CI.
 
 "cookie" means the access token cookie. "Optional" auth means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility). The access token lives 5–15 minutes; when it expires, `POST /v1/auth/refresh` gets a new one.
 
@@ -23,7 +23,7 @@ Done on `main` since `v0.2.0` (H1): ruff, strict mypy and pre-commit with gitlea
 | `POST /v1/auth/refresh` | refresh cookie | Rotate the refresh token and issue a new access token (both cookies reset), `204`. `401` if the token is missing, unknown, expired, revoked, or was already rotated (inside the grace window: just `401`; after it: reuse, so the whole session is revoked). `403` for a deactivated account |
 | `POST /v1/auth/logout` | – | Revoke this browser's session (from its refresh cookie, if any) and delete both cookies. Always succeeds |
 | `POST /v1/auth/logout/all` | cookie | Revoke every session of your account (all devices) and delete both cookies |
-| `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip`, `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
+| `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip` (where the session logged in; `null` if that wasn't a valid IP address), `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
 | `DELETE /v1/sessions/{session_id}` | cookie | Revoke one of your sessions (`204`), including the current one. `404` if it doesn't exist, isn't yours or is already revoked |
 | `GET /v1/users/me` | cookie | Your own account (including email) with your full profile (including theme) |
 | `PATCH /v1/users/me` | cookie | Change your username |
@@ -49,11 +49,12 @@ Profile fields:
 
 | Field | Rules | Visible to |
 |---|---|---|
-| `display_name` | 1–64 characters after trimming, no control or format characters. Starts as your username. Can't be `null` | everyone |
-| `bio` | Up to 128 characters, line breaks allowed. `null` clears it | everyone |
-| `pronouns` | Up to 16 characters. `null` clears it | everyone |
+| `display_name` | 1–64 characters after trimming, no control or format characters and no Unicode line/paragraph separators (U+2028/U+2029). Starts as your username. Can't be `null` | everyone |
+| `bio` | Up to 128 characters, line breaks allowed (`\r\n`, U+2028 and U+2029 are stored as `\n`). `null` clears it | everyone |
+| `pronouns` | Up to 16 characters, same character rules as `display_name`. `null` clears it | everyone |
 | `accent_color` | Hex color `#RRGGBB`, stored uppercase. `null` means the app default | everyone |
 | `theme` | `light`, `dark` or `system` (default). `null` resets it to `system` | only you |
+| `visibility` | Who can see your posts: `everybody` (default), `logged-in` or `nobody`. Can't be `null` | only you |
 
 ## Stack
 
@@ -74,7 +75,7 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
 wyd-backend/
 ├── app/
 │   ├── main.py            # FastAPI app, lifespan, CORS, exception handlers, routers
-│   ├── dependencies.py    # get_db_session, get_current_user, current session id, typed Annotated deps
+│   ├── dependencies.py    # get_db_session, get_current_user, current session id, client IP (format-checked), typed Annotated deps
 │   ├── core/              # config (settings), constants (cookie options),
 │   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT, refresh token hashing)
 │   ├── db/                # base (DeclarativeBase + naming convention), engine (lifecycle)
@@ -160,10 +161,11 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Case-insensitive uniqueness** for email and username through unique indexes on `lower(email)` and `lower(username)`. Lookups use `lower()` on both sides so they match the index (verified with `EXPLAIN`). The username is stored as typed.
 - **Let the database decide.** Register and username changes don't check "is it taken?" first (a race between two requests would pass both checks). They insert/update and translate the unique-index violation into a `409`. Unknown integrity errors are re-raised, never swallowed.
 - **Argon2id** with OWASP parameters (`t=4`, `m=9 MiB`, `p=1`). Hashing runs in a thread pool capped at 8 concurrent hashes, so a burst of logins can't exhaust the instance's memory. Hashes made with old parameters are upgraded on the next successful login.
-- **Enumeration-safe login.** Unknown email and wrong password return the same `401`, and the unknown-email path still does Argon2 work so response times are similar.
+- **Enumeration-safe login.** Unknown email and wrong password return the same `401`, and the unknown-email path still does Argon2 work so response times are similar. A password that can't be encoded as UTF-8 (a lone surrogate such as `\ud800`) is rejected by the schema with the same `422` for every email, before any lookup. It used to crash Argon2 only on the registered-email branch, a `500` vs `401` oracle (found by the security audit, fixed 2026-12-11).
 - **JWT access token** (HS256) in a `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`. Decoding pins the algorithm and requires `exp`, `iat`, `iss`, `aud`, `sub`, `jti` and `sid` (`sid` since H1, see Sessions below). `sub` is parsed into a UUID at that boundary, so a malformed token is a `401`, never a `500`. The cookie attributes live in one shared constant, so setting and deleting the cookie can't drift apart.
 - **Mass-assignment protection** on `PATCH /users/me`: the schema rejects unknown fields (`extra="forbid"` → `422`), only fields the client actually sent are applied (`exclude_unset`), and the repository enforces its own allowlist of updatable columns. Email and password changes are deliberately not part of this endpoint (they will need re-authentication).
 - **Public profiles hide inactive accounts.** A deactivated user gets the same `404` as a username that doesn't exist, on the profile and on block/unblock. The public schema exposes only `id`, `username`, `created_at` and the public profile fields.
+- **Validation errors (`422`)** go through our own handler and return `{"detail": [{"loc", "msg", "type"}]}`: FastAPI's default shape without the raw `input` and the `ctx` details. The default echoed each rejected value, which sent a too-short or too-long password back in plain text, and turned any `422` containing a lone surrogate into a `500` (fixed 2026-12-11).
 - **Layering.** Services raise domain exceptions (`UsernameTaken`, `InvalidCredentials`, `UserNotFound`, …); handlers in `core/exceptions.py` map them to HTTP responses. ORM models never leave the API: every route has a `response_model`, so fields like `hashed_password` can't leak.
 
 ### Profiles (M1)
@@ -171,8 +173,8 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **Separate `user_profiles` table, 1:1 with `users`.** `user_id` is both the primary key and a foreign key with `ON DELETE CASCADE`. Account data (credentials, email) and presentation data (bio, theme…) live in different tables, which keeps the `users` table small and makes it clear which data is sensitive.
 - **The database creates the profile.** An `AFTER INSERT` trigger on `users` inserts the profile row (display name = username), so every way of creating a user gets a profile, not only the code path through the API. The migration that added the table also backfilled profiles for existing users with `INSERT … WHERE NOT EXISTS`. Note: tests must build their database with Alembic, not `metadata.create_all()`, which doesn't know about the trigger.
 - **Self-heal on write, never on read.** If a profile row is ever missing, `PATCH /users/me/profile` recreates it instead of failing with a `500` the user can't fix. The insert runs in a **savepoint**, so if a concurrent request created the row first, only the savepoint rolls back; the unique violation is swallowed and the existing row is re-read. Any other database error is re-raised. `GET` requests never write: a missing profile is returned as `user_profile: null`. Safe methods must not change state (they're also the methods CSRF protection skips).
-- **Validation in two layers.** Pydantic validates and normalises the input (trimming, uppercasing the color, `\r\n` → `\n`, `null` → the column's default). The database enforces the same rules with `CHECK` constraints on `theme`, `accent_color` and `visibility`, as the last line of defence. The allowed themes are defined once as a `Literal` type, and the database constraint is generated from it.
-- **Unicode-safe text.** Display name, bio and pronouns reject every Unicode control and format character (category `C*`), except a line break in the bio. This blocks invisible characters and **right-to-left overrides** (`U+202E`), which can make a display name look like a different name (impersonation).
+- **Validation in two layers.** Pydantic validates and normalises the input (trimming, uppercasing the color, `\r\n`, `U+2028` and `U+2029` → `\n`, `null` → the column's default). The database enforces the same rules with `CHECK` constraints on `theme`, `accent_color` and `visibility`, as the last line of defence. The allowed themes are defined once as a `Literal` type, and the database constraint is generated from it.
+- **Unicode-safe text.** Display name, bio and pronouns reject every Unicode control and format character (category `C*`) and the Unicode line and paragraph separators (`U+2028`/`U+2029`, categories `Zl`/`Zp`), except a line break in the bio. In the bio, both separators are normalised to `\n` first, like `\r\n`. This blocks invisible characters and **right-to-left overrides** (`U+202E`), which can make a display name look like a different name (impersonation).
 - **Mass-assignment protection** works as on `PATCH /users/me`: `extra="forbid"`, `exclude_unset`, and a column allowlist in the repository. The profile has its own endpoint and schema, so a stray `username` in a profile update is a `422`, not a silent change.
 - **Eager loading by design.** The `user_profile` relationship is configured with `lazy="raise"`: an accidental lazy load (which would be an implicit, async-unsafe query) fails loudly instead of quietly running extra queries. Every user query loads the profile explicitly with `joinedload` (one query with a `LEFT OUTER JOIN`).
 - **Known limitation:** because format characters are rejected, emoji sequences joined with a zero-width joiner (`U+200D`, e.g. 👨‍👩‍👧 or 🏳️‍🌈) are rejected in display names, bios and pronouns. Single emoji like 😀 work. Allowing ZWJ only inside valid emoji sequences would need an emoji-sequence parser, so it's out of scope for now.
@@ -185,7 +187,7 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 - **`like_count` is kept by the database.** `AFTER INSERT` / `AFTER DELETE` triggers on `post_likes` update the counter, so every way of adding or removing a like (including cascades when a user or post is deleted) keeps it right, and a `CHECK (like_count >= 0)` guards it. Reading a viral post's count stays a single column read instead of a `COUNT(*)`.
 - **`is_liked`** is a correlated `EXISTS` per post for the current viewer (always `false` when logged out), served by the primary key index.
 - **Ownership checks in the service.** Editing or deleting someone else's post is a `403` if you can see it, and a `404` if it's hidden from you (blocked either way, visibility, or an inactive author), so the status code doesn't reveal that the post exists. Post schemas use `extra="forbid"` and the repository has a column allowlist, so `user_id` or `like_count` can't be changed through `PATCH` (mass assignment).
-- **Descriptions** follow the same text rules as profiles: trimmed, 1–256 characters, line breaks allowed (`\r\n` stored as `\n`), control and format characters rejected.
+- **Descriptions** follow the same text rules as profiles: trimmed, 1–256 characters, line breaks allowed (`\r\n`, `U+2028` and `U+2029` stored as `\n`), control and format characters rejected.
 - **Reserved usernames** (route words like `settings` or `block`, and impersonation names like `admin` or `support`) are rejected case-insensitively on register *and* on username change.
 
 ### Blocking and visibility (M2)
@@ -200,13 +202,13 @@ Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query pa
 ### Sessions and refresh tokens (H1)
 
 - **Session = one login on one device.** Login creates a `sessions` row; every access and refresh token from that login belongs to it. The access JWT carries its id as `sid`.
-- **Short access token, checked on every request.** The access token lives 5–15 minutes. On every request the server also checks that its session exists, isn't revoked and hasn't expired, so revoking a session locks it out on the next request, without waiting for the token to expire. A deny-list of token ids couldn't do "log out all devices": the server never sees the thief's token id.
+- **Short access token, checked on every request.** The access token lives 5–15 minutes. On every request the server also checks that its session exists, belongs to the token's user, isn't revoked and hasn't expired, so revoking a session locks it out on the next request, without waiting for the token to expire. A deny-list of token ids couldn't do "log out all devices": the server never sees the thief's token id.
 - **Refresh token:** an opaque random value in a second cookie, `__Secure-refresh-bearer-token` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/v1/auth`, so the browser sends it only to the auth routes). Only its SHA-256 hash is stored (a fast hash is enough for a 256-bit random value; Argon2 is for low-entropy passwords).
 - **Rotation on every refresh.** `POST /v1/auth/refresh` marks the old token replaced and issues a new pair in the same session. Marking it replaced is a conditional `UPDATE … WHERE replaced_at IS NULL`, so two concurrent refreshes with the same token can't both win.
 - **Reuse detection.** A replaced token that comes back after the grace window revokes the whole session: the server can't tell whether the user or a thief sent it, so both lose it. The revoke is committed before the `401`, so the error's rollback can't undo it. Inside the grace window (a few seconds, two tabs refreshing at once) it's just a `401` and the tab retries with the new cookie.
 - **Two deadlines.** A 30-day absolute lifetime fixed at login, plus a 7-day idle timeout that every refresh pushes forward. Either one ending means logging in again.
 - **Revocation:** logout (this session), log out on all devices, revoking one device from the sessions list, reuse detection, and logging in again from the same browser (revokes that browser's previous session, only if it belongs to the same user; this also kills a thief's session that was forked from it). Revoking never overwrites an existing `revoked_at`.
-- **Sessions list.** Shows device (parsed from the user agent on the server), IP and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
+- **Sessions list.** Shows device (parsed from the user agent on the server), the IP the session logged in from (stored once at login, not updated on refresh) and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
 
 ## Deployment
 
@@ -239,7 +241,7 @@ Being explicit about what is *not* done yet. Each item is scheduled for a milest
 | No security headers (CSP, HSTS, nosniff…), no `TrustedHostMiddleware`, no request body size limit | Low: the API serves only JSON, no HTML pages. Oversized bodies are parsed before field limits reject them | H1 |
 | `/docs` is public | Intentional: the live docs are the demo until the frontend exists | F1 |
 | One Neon role per branch with full privileges (no separate least-privilege app role vs. migration role) | A SQL injection or leaked app credential could run DDL | later |
-| The client IP is spoofable: behind Railway the app trusts `X-Forwarded-For` from everyone (`--forwarded-allow-ips="*"`) and uses its leftmost entry, which the client controls | None today: no logic uses the client IP, only the access logs record whatever IP a client claims. Per-IP rate limiting built on it would be trivially bypassed (a new fake IP per request) | H1, before per-IP rate limiting: take the IP from an entry or header the client can't control |
+| The client IP is spoofable: behind Railway the app trusts `X-Forwarded-For` from everyone (`--forwarded-allow-ips="*"`) and uses its leftmost entry, which the client controls | None today: no logic uses the client IP, only the access logs and the sessions list record whatever IP a client claims. Only its format is checked: a value that isn't a plain IP address (garbage, a CIDR range, an IPv6 zone id) is stored as `NULL` instead of failing the login (fixed 2026-12-11; the IP is display-only, so rejecting the login would protect nothing). Per-IP rate limiting built on it would be trivially bypassed (a new fake IP per request) | H1, before per-IP rate limiting: take the IP from an entry or header the client can't control |
 | CORS settings don't reject a wildcard origin (`CORS_ORIGINS=["*"]`) | None today (credentials aren't allowed). Once F1 enables `allow_credentials`, Starlette answers a wildcard by reflecting *any* origin, so a config mistake would let every website read logged-in responses | F1: reject `*` at startup (fail closed) |
 | Unhandled errors return plain-text `Internal Server Error` instead of the JSON `{"detail": …}` shape | No leak (no stack traces), but clients must handle two error formats | H1 / M6 |
 | No CI yet, and no dependency audit (`pip-audit`) or `bandit` | Tests, strict mypy and gitleaks run locally (pre-commit hooks), but nothing enforces them on a PR, and a known-vulnerable dependency would go unnoticed | H1 step 4: GitHub Actions on every PR + branch protection |

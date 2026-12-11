@@ -290,6 +290,21 @@ async def test_users_patch_profile_bio_newlines_normalize(
     assert refetch.json()["user_profile"]["bio"] == "ahoj\naho\nj\nahoj"
 
 
+async def test_users_patch_profile_bio_unicode_line_separators_normalize(
+    login: LoginUser,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    response = await user.client.patch(
+        "/v1/users/me/profile", json={"bio": "ahoj\u2028aho\u2029j"}
+    )
+    assert response.status_code == 200
+    refetch = await user.client.get("/v1/users/me")
+    assert refetch.status_code == 200
+
+    assert refetch.json()["user_profile"]["bio"] == "ahoj\naho\nj"
+
+
 async def test_users_patch_profile_bio_newline_max_length(login: LoginUser) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
 
@@ -336,6 +351,11 @@ async def test_users_patch_profile_bio_non_string_rejected(login: LoginUser) -> 
         ("bio", "ahoj\thello"),
         ("bio", "ahoj\rhello"),
         ("display_name", "ahoj\x00ahoj"),
+        # line/paragraph separators (Zl/Zp) aren't "C" but still break the line
+        ("display_name", "ahoj\u2028ahoj"),
+        ("display_name", "ahoj\u2029ahoj"),
+        ("pronouns", "he\u2028him"),
+        ("pronouns", "he\u2029him"),
     ],
 )
 async def test_users_patch_profile_reject_control_chars(

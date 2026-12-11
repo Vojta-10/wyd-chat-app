@@ -9,11 +9,7 @@ from app.core.constants import (
     REFRESH_COOKIE_OPTIONS,
     SESSION_ABSOLUTE_LIFETIME,
 )
-from app.dependencies import (
-    GetCurrentUserDep,
-    GetSettingsDep,
-    SessionDep,
-)
+from app.dependencies import GetCurrentUserDep, GetIpDep, GetSettingsDep, SessionDep
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
 from app.services.auth import (
@@ -43,12 +39,9 @@ async def login(
     session: SessionDep,
     payload: UserLogin,
     settings: GetSettingsDep,
+    ip: GetIpDep,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> User:
-    client = request.client
-    ip = None
-    if client is not None:
-        ip = client.host
     user_agent = request.headers.get("User-Agent")
     user, access_token, refresh_token = await login_account(
         session,

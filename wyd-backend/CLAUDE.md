@@ -63,7 +63,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 wyd-backend/
 ├── app/
 │   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
-│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, typed Annotated deps
+│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, client IP (get_valid_client_ip), typed Annotated deps
 │   │                      # (planned: require_csrf, rate-limit deps)
 │   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
 │   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes)
@@ -135,14 +135,14 @@ The README keeps a **"Known security gaps"** list. Being honest about what isn't
 **Passwords [M1; HIBP check in H1]**
 - Argon2id with OWASP-recommended parameters; rehash on login when the parameters change.
 - Length 12–128, no composition rules, and a breached-password check via the HIBP k-anonymity API.
-- No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash).
+- No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash). Password fields reject lone surrogates (category `Cs`) in the schema, so input that Argon2 can't encode is rejected before the email lookup, with the same `422` for every email (decided 2026-12-11). Only `Cs`: login must never be stricter than any rule register ever had, and register never filtered other characters.
 
 **Tokens and sessions [M1: access JWT only; H1: everything else, built 2026-12-07 to 2026-12-10]**
 
 The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earlier sketch.
 - **Session = family.** Each login on a device creates one `sessions` row. Every refresh token and every access token from that login belongs to it.
 - **Access token:** a JWT. Pin the algorithm on decode, and validate `iss`, `aud`, `exp`, `iat`, `sub`, `jti`. It carries the session id as a **`sid` claim** (required on decode), and its lifetime is `JWT_ACCESS_TOKEN_LIFETIME`, 5–15 minutes (M1's ~60 min was an accepted known gap).
-- **Immediate revocation without Redis:** `get_current_user` already queries Postgres on every request, so it also checks that the `sid` session exists, isn't revoked and hasn't expired. Revoking a session kills every access token carrying that `sid` on its next request, without waiting for `exp`.
+- **Immediate revocation without Redis:** `get_current_user` already queries Postgres on every request, so it also checks that the `sid` session exists, belongs to the token's `sub`, isn't revoked and hasn't expired (one query; the `sub` binding added 2026-12-11 after the security audit, so even a forged token can't pair one user's id with another user's live session). Revoking a session kills every access token carrying that `sid` on its next request, without waiting for `exp`.
   - Logging out by deleting the cookie only makes *that* browser forget its token. Revocation has to be server-side state.
   - A denylist of revoked `jti`s doesn't work: on "log out all devices" the server only knows the `jti` of the device that sent the request, never the thief's.
   - **Not** done: binding an access token to one specific refresh-token row. It gains almost nothing, because the real browser refreshes when that same access token expires, and after a device theft nobody refreshes at all. The kill switches are a session revoke + the `sid` check, and the short lifetime.
@@ -171,11 +171,14 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 **HTTP hardening [H1]**
 - Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
+  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a single host address becomes `NULL`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it). Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected. Still open for the rate-limits step: *which* `X-Forwarded-For` entry to trust (today the leftmost, client-controlled one). Reading the raw header ourselves is a candidate then, because of the trust decision.
 - Disable `/docs` in production once the frontend exists (F1). Until then the live docs *are* the demo.
 - Errors: never send stack traces or internal details to the client. Use consistent error response shapes (baseline).
+  - Built 2026-12-11: our own `RequestValidationError` handler returns `{"detail": [{loc, msg, type}]}` and never the raw `input` (the default echoed passwords and crashed on lone surrogates).
 
 **Input and authorization [baseline, always]**
 - Pydantic with `extra="forbid"`, a length limit on every string, and strict types where it makes sense.
+- Display text (decided 2026-12-11): single-line fields reject `C*` plus `Zl`/`Zp` (U+2028/U+2029); multi-line fields (bio, post description) normalise `\r\n`, U+2028 and U+2029 to `\n` through one shared helper (`normalize_line_breaks`) and reject the rest.
 - Only the ORM or bound parameters. **Never** build SQL with f-strings.
 - **AuthZ in services.** Every resource access checks ownership, membership, or role (IDOR prevention). Blocked users can't DM or see each other's content.
 - Negative cases like "user B cannot read user A's conversation" need tests, written together with the feature.
@@ -246,6 +249,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - ✅ a sessions list (+ revoking one session) and "log out all devices"
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
+   - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
    - CSRF ← **next**
    - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy

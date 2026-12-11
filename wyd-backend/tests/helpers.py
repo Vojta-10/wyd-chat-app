@@ -24,7 +24,13 @@ from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
 
-type ClientFactory = Callable[[], AsyncClient]
+# A lone surrogate is a valid Python str but can't be encoded as UTF-8, so
+# httpx's json= refuses it. Send json.dumps(payload) as content instead: it
+# escapes the surrogate as the ASCII text \ud800, the same bytes an attacker
+# sends, and the server's JSON parser turns it back into the surrogate.
+LONE_SURROGATE = "\ud800"
+JSON_HEADERS = {"Content-Type": "application/json"}
+
 type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
 type SessionFactory = async_sessionmaker[AsyncSession]
 type PostType = tuple[PostPublic, UserResponse]
@@ -41,6 +47,10 @@ class LoginUser(Protocol):
     async def __call__(
         self, *, username: str, password: str = TEST_PASSWORD, email: str
     ) -> UserResponse: ...
+
+
+class ClientFactory(Protocol):
+    def __call__(self, *, client_host: str = "127.0.0.1") -> AsyncClient: ...
 
 
 async def get_like_count(post_id: UUID, session: AsyncSession) -> int:

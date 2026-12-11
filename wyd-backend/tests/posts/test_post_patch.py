@@ -173,6 +173,15 @@ async def test_patch_post_new_line_normalize(post: PostType) -> None:
     assert response.json()["description"] == "ahoj\nahoj\nahoj"
 
 
+async def test_patch_post_unicode_line_separators_normalize(post: PostType) -> None:
+    created_post, user = post
+    response = await user.client.patch(
+        f"/v1/posts/{created_post.id}", json={"description": "ahoj\u2028ahoj\u2029ahoj"}
+    )
+    assert response.status_code == 200
+    assert response.json()["description"] == "ahoj\nahoj\nahoj"
+
+
 async def test_patch_post_stranger_on_inactive_authors_post_404(
     post: PostType, login: LoginUser, session: AsyncSession
 ) -> None:
