@@ -190,6 +190,18 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 
 **Rate limiting and abuse [H1; per-connection limits in M3]**
 - Login, register, refresh and 2FA: limit per IP **and** per account, with progressive backoff or temporary lockout.
+  - *Design decided 2026-12-12 (branch `feat/rate-limits`, not built yet):*
+    - **Login gets three limits:** email+IP (strict, escalating backoff made from stacked windows, e.g. per minute + per hour + per day), email alone (loose cap, stops one account being guessed from many IPs), and IP alone (loose cap, stops spraying from one source; loose because of shared IPs such as CGNAT). Distributed spraying from many IPs is left to the HIBP check.
+    - **Backoff, never a hard lock:** a lock would let anyone who knows an email lock its owner out, and OWASP's escape route (log in via password reset) doesn't exist until M5.
+    - **The key is the email normalized like the login lookup:** stripped and fully lowercased (`EmailStr` lowercases only the domain; the lookup uses `func.lower`). It's the same whether or not the account exists, so the limits keep login enumeration-safe.
+    - **Reserve, then check, before Argon2:** each attempt takes its slot and is checked in one step (`limits`' `hit()`, no `await` in between), so concurrent requests can't all pass the check before any failure is counted. An attempt over a limit gets `429` without costing a hash. A successful login clears only the email+IP counter: clearing the account-wide one would reset a botnet's progress.
+    - **Where it runs:** a per-route dependency (it needs the validated email and swaps out cleanly in tests); clearing on success happens in the service after Argon2 verifies the password.
+    - **Register and refresh** are limited too. `/health` is excluded from limits and from the `X-Real-IP` requirement, because Railway's healthcheck reaches it from inside Railway.
+    - **Refresh is keyed per session**, because every successful rotation inserts a `refresh_tokens` row. The session is only known once the token has been validated, so this limit runs after that. A garbage token inserts nothing and is cheap to reject, so it's left to the planned baseline limit.
+    - **The `429` response:** one generic body for every limit, never naming which limit was hit or anything about the account. It does carry `Retry-After`. Hiding the wait wouldn't protect anything, because an attacker can find it by probing and the limits are in the public repo (Kerckhoffs's principle). Showing it helps real users, and the F1 frontend can display "try again in N s".
+    - **`X-Real-IP` missing in production:** this can only happen if Railway's edge changed, because every public request passes through it and `/health` is excluded. The client gets a generic `500` that doesn't mention the header. The app logs a distinct `error`-level line, which works as an alarm that Railway's behaviour has changed.
+    - **Still open, for the spec:** the window strategy and the numbers, isolating limiter state between tests, and testing time-based limits.
+  - *Next branch (planned):* per-user limits on creating posts and likes, per-IP limits on public reads (feed, user posts, public profiles), and maybe a global baseline (a middleware).
 - Message send rate per WebSocket connection; post and like rate per user.
 
 **WebSockets [M3]**
@@ -257,7 +269,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
-   - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy ← **next**
+   - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy ← **next** (`feat/rate-limits`: design in Security → Rate limiting; per-user and public-read limits follow on a second branch)
    - security headers, TrustedHost, and a body size limit
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
