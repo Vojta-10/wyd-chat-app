@@ -271,6 +271,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 - **Backend:** direct conversations, messages, a WS endpoint (handshake auth + Origin check), an in-memory connection manager, persist-then-broadcast, history pagination, reconnect and resync, and per-connection rate limits. Write WS tests, including security tests.
 - **Frontend:** a chat UI.
 - **Learn:** the WebSocket protocol, event envelope design, CSWSH, asyncio concurrency, and why one worker is required for now.
+- **Known prerequisite (found by the CSRF audit, 2026-12-11):** the global CSRF dependency (`csrf_custom_header_validation`) takes `request: Request`, and app-level dependencies also run on `@app.websocket` routes, so the first WS route fails its handshake with `TypeError`. Make it accept WebSocket connections (or skip them on purpose: a browser can't set custom headers on a WS handshake, so the Origin check is the CSWSH defense there).
 
 ### M4: Groups and media → `v1.0.0` 🎉 MVP / portfolio launch
 - **Build:** group chats (create, invite, kick, leave), roles and permissions, chat customization (name, icon, theme, emoji, per-member nicknames), message edit and soft delete. The R2 media pipeline for avatars, banners, post images and chat images.
