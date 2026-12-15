@@ -1,6 +1,8 @@
 from datetime import timedelta
 from typing import Final, Literal, TypedDict
 
+from limits import RateLimitItemPerDay, RateLimitItemPerHour, RateLimitItemPerMinute
+
 ISSUER = "wyd api"
 ACCESS_TOKEN_AUDIENCE = "access_token"  # noqa: S105
 ACCESS_COOKIE_NAME = "__Host-bearer-token"
@@ -18,6 +20,25 @@ SESSION_IDLE_TIMEOUT: Final = timedelta(days=7)
 SESSION_ABSOLUTE_LIFETIME: Final = timedelta(days=30)
 # Shared by the sessions.user_agent column and the truncation at login.
 USER_AGENT_MAX_LENGTH: Final = 300
+
+# Rate limits (design: wyd-backend/CLAUDE.md, Rate limiting; numbers: the
+# feat/rate-limits spec). Each limit has its own namespace, so two limits with
+# the same numbers and identifiers can never share a counter.
+# Login, strict: all three windows at once, which makes the backoff.
+LOGIN_EMAIL_IP_LIMITS: Final = (
+    RateLimitItemPerMinute(5, namespace="login-email-ip"),
+    RateLimitItemPerHour(10, namespace="login-email-ip"),
+    RateLimitItemPerDay(20, namespace="login-email-ip"),
+)
+# Login, account: one email guessed from many IPs.
+LOGIN_EMAIL_LIMIT: Final = RateLimitItemPerHour(50, namespace="login-email")
+# Login, source: one IP spraying many emails. Loose because of shared IPs (CGNAT).
+LOGIN_IP_LIMIT: Final = RateLimitItemPerMinute(30, namespace="login-ip")
+REGISTER_IP_LIMIT: Final = RateLimitItemPerHour(5, namespace="register-ip")
+# Keyed per session: every successful rotation inserts a refresh_tokens row.
+REFRESH_SESSION_LIMIT: Final = RateLimitItemPerMinute(10, namespace="refresh-session")
+# One body for every limit: naming the limit or the account would leak.
+RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 
 
 class CookieOptions(TypedDict):

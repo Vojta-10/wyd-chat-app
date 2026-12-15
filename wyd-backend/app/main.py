@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from limits.aio.storage import MemoryStorage
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy import select
 
 from app.core.config import get_settings
@@ -18,6 +20,7 @@ from app.core.exceptions import (
     PostForbiddenToAccess,
     PostNotFound,
     SessionNotFoundError,
+    TooManyRequests,
     UsernameTaken,
     UserNotFound,
     block_self_error_handler,
@@ -29,6 +32,7 @@ from app.core.exceptions import (
     post_forbidden_to_access_handler,
     post_not_found_handler,
     session_not_found_error_handler,
+    too_many_requests_error_handler,
     user_not_found_handler,
     username_taken_handler,
     validation_exception_handler,
@@ -44,6 +48,7 @@ from app.routes.v1.users_route import users_router
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     engine, session_factory = await initialize()
+    app.state.rate_limiter = MovingWindowRateLimiter(MemoryStorage())
     app.state.session_factory = session_factory
     yield
     await engine.dispose()
@@ -71,6 +76,7 @@ app.add_exception_handler(BlockSelfError, block_self_error_handler)
 app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(GenericServerError, generic_server_error_handler)
+app.add_exception_handler(TooManyRequests, too_many_requests_error_handler)
 
 
 @app.get("/")

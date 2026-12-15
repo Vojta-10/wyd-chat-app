@@ -1,6 +1,10 @@
+from math import ceil
+
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+from app.core.constants import RATE_LIMITED_MESSAGE
 
 
 class InvalidCredentials(Exception):
@@ -168,4 +172,25 @@ async def validation_exception_handler(
     return JSONResponse(
         message,
         status_code=422,
+    )
+
+
+class TooManyRequests(Exception):
+    def __init__(self, retry_after: float):
+        self.retry_after = 1 if retry_after <= 0 else ceil(retry_after)
+        super().__init__(retry_after)
+
+
+async def too_many_requests_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    if not isinstance(exc, TooManyRequests):
+        raise exc
+
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "detail": RATE_LIMITED_MESSAGE,
+        },
+        headers={"Retry-After": str(exc.retry_after)},
     )

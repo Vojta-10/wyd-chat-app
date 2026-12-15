@@ -9,6 +9,8 @@ import pytest
 from alembic.command import upgrade
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from limits.aio.storage import MemoryStorage
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -122,9 +124,25 @@ async def login_user_fixture(
     return _login_user
 
 
+@pytest.fixture()
+def rate_limiter() -> Generator[MovingWindowRateLimiter]:
+    # Fresh counters for every test, so one test's attempts can never push
+    # another over a limit. Mirrors session_factory: the app reads it from
+    # app.state, so the test swaps it there.
+    from app.main import app
+
+    limiter = MovingWindowRateLimiter(MemoryStorage())
+    app.state.rate_limiter = limiter
+    try:
+        yield limiter
+    finally:
+        delattr(app.state, "rate_limiter")
+
+
 @pytest.fixture(name="create_client")
 async def client_factory_fixture(
     session_factory: SessionFactory,  # Needs the app.state to be set.
+    rate_limiter: MovingWindowRateLimiter,  # Same: fresh counters per test.
 ) -> AsyncGenerator[ClientFactory]:
     from app.main import app
 
