@@ -53,8 +53,9 @@ Temporary Items
 .env
 .coverage
 
-# Claude Code: symlink to the shared teacher-mode skill (lives in Projects/.claude/) + personal settings
+# Claude Code: symlinks to the shared teacher-mode and plan-next-session skills (live in Projects/.claude/) + personal settings
 .claude/skills/teacher-mode
+.claude/skills/plan-next-session
 .claude/settings.local.json
 
 # security-audit skill: throwaway probe tests (deleted after each run; ignored as a safety net)
