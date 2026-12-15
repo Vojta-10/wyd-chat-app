@@ -138,6 +138,19 @@ async def session_not_found_error_handler(
     )
 
 
+class GenericServerError(Exception):
+    pass
+
+
+async def generic_server_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Something went wrong"},
+    )
+
+
 async def validation_exception_handler(
     request: Request, exc: Exception
 ) -> JSONResponse:

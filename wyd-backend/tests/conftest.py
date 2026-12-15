@@ -1,6 +1,7 @@
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import dotenv
@@ -11,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.schemas.post import PostPublic
 from tests.helpers import (
     CSRF_HEADERS,
@@ -163,3 +164,17 @@ async def create_post_factory() -> PostFactory:
         return PostPublic.model_validate(post)
 
     return _create_post
+
+
+@pytest.fixture
+def override_settings() -> Generator[Callable[..., Settings]]:
+    from app.main import app
+
+    def _override(**updates: Any) -> Settings:
+        base = get_settings()
+        copied = base.model_copy(update=updates)
+        app.dependency_overrides[get_settings] = lambda: copied
+        return copied
+
+    yield _override
+    app.dependency_overrides.clear()

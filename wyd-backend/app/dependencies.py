@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator
 from typing import Annotated
 from uuid import UUID
@@ -8,8 +9,8 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.constants import ACCESS_COOKIE_NAME, CSRF_HEADER_NAME
-from app.core.exceptions import InactiveAccount, InvalidToken
+from app.core.constants import ACCESS_COOKIE_NAME, CSRF_HEADER_NAME, IP_HEADER_NAME
+from app.core.exceptions import GenericServerError, InactiveAccount, InvalidToken
 from app.models.user import User
 from app.services.auth import get_user_session_id_from_access_token
 from app.utils.validations import parse_ip_address
@@ -19,6 +20,9 @@ header_schema = APIKeyHeader(
     description="A custom request header, for csrf protection. Forces a preflight on every unsafe route.",  # noqa: E501
     auto_error=False,
 )
+
+
+dependencies_logger = logging.getLogger(__name__)
 
 SAFE_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE"]
 
@@ -41,12 +45,21 @@ GetSettingsDep = Annotated[Settings, Depends(get_settings)]
 type GetAccessToken = Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)]
 
 
-async def get_valid_client_ip(
-    request: Request,
-) -> str | None:
-    if request.client is None:
-        return None
-    return parse_ip_address(request.client.host)
+async def get_valid_client_ip(request: Request, settings: GetSettingsDep) -> str | None:
+    if settings.ENVIRONMENT == "prod":
+        ip = request.headers.get(IP_HEADER_NAME)
+        if not ip or parse_ip_address(ip) is None:
+            dependencies_logger.error(
+                msg=f"{IP_HEADER_NAME} in prod came invalid, missing IP"
+            )
+            raise GenericServerError()
+        return parse_ip_address(ip)
+    else:
+        if request.client is None:
+            return None
+        else:
+            ip = request.client.host
+        return parse_ip_address(ip)
 
 
 async def get_current_user(

@@ -6,6 +6,7 @@ ACCESS_TOKEN_AUDIENCE = "access_token"  # noqa: S105
 ACCESS_COOKIE_NAME = "__Host-bearer-token"
 REFRESH_COOKIE_NAME = "__Secure-refresh-bearer-token"
 CSRF_HEADER_NAME = "X-CSRF-Token"
+IP_HEADER_NAME = "X-Real-IP"
 AllowedThemes = Literal["light", "dark", "system"]
 AllowedPostsVisibility = Literal["everybody", "logged-in", "nobody"]
 DUMMY_HASH_PASSWORD = "dummy-password-hash"  # noqa: S105

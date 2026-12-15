@@ -11,6 +11,7 @@ from app.core.constants import CSRF_HEADER_NAME
 from app.core.exceptions import (
     BlockSelfError,
     EmailAlreadyRegistered,
+    GenericServerError,
     InactiveAccount,
     InvalidCredentials,
     InvalidToken,
@@ -21,6 +22,7 @@ from app.core.exceptions import (
     UserNotFound,
     block_self_error_handler,
     email_already_registered_handler,
+    generic_server_error_handler,
     inactive_account_handler,
     invalid_credentials_handler,
     invalid_token_handler,
@@ -68,6 +70,7 @@ app.add_exception_handler(PostForbiddenToAccess, post_forbidden_to_access_handle
 app.add_exception_handler(BlockSelfError, block_self_error_handler)
 app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(GenericServerError, generic_server_error_handler)
 
 
 @app.get("/")
