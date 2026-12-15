@@ -22,30 +22,17 @@ uv run pip-audit                                   # known-vulnerable dependenci
 uv run bandit -r app                               # static security analysis (ruff's `S` rules already cover most of it)
 ```
 
-Entrypoint: `[tool.fastapi] entrypoint = "app.main:app"` in `pyproject.toml`, so `uv run fastapi dev` / `fastapi run` need no path.
-
 Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock` by hand.
 
 ## Stack and versions
 
-Installed packages show the version locked in `uv.lock` (as of 2026-12-10). Planned packages show the latest on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
+Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser; dev: pytest, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
 
 **Just-in-time tooling:** add a package in the milestone where it's first needed (the "Added in" column), not up front. Each tool should solve a problem the user can already feel.
 
 | Purpose | Package | Version | Added in |
 |---|---|---|---|
-| Runtime | Python | 3.14 | M0 |
-| Web framework | `fastapi[standard]` (starlette 1.10, uvicorn 0.54, websockets 17.3) | 0.162.0 | M0 |
-| Validation / settings | `pydantic` / `pydantic-settings` / `email-validator` | 2.14.1 / 2.16.1 / 2.3.0 | M0 / M0 / M1 |
-| ORM / migrations | `sqlalchemy[asyncio]` / `alembic` | 2.1.6 / 1.20.1 | M0 / M1 |
-| DB driver | `asyncpg` | 0.32.0 | M0 |
-| Password hashing | `argon2-cffi` (Argon2id) | 25.1.0 | M1 |
-| JWT | `pyjwt` (HS256 needs no `[crypto]` extra) | 2.15.1 | M1 |
-| User-agent parsing (sessions list device name) | `ua-parser[regex]` | 1.0.2 | H1 |
 | Rate limiting | `limits` (in-memory now, Redis in M7) *(planned)* | 5.8.0 | H1 |
-| Dev: tests | `pytest` / `pytest-asyncio` / `pytest-cov` / `httpx`, against Postgres 18.7 from `compose.yaml` | 9.2.0 / 1.5.0 / 7.1.0 / 0.28.1 | H1 |
-| Dev: quality | `ruff` / `mypy` (strict) | 0.17.6 / 2.4.1 | H1 |
-| Dev: hooks | `pre-commit` (ruff, ruff-format, gitleaks 8.30.1, mypy; config in the repo root) | 4.7.0 | H1 |
 | Dev: security | `bandit` / `pip-audit` *(planned, H1 step 4: CI)* | 1.9.4 / 2.10.1 | H1 |
 | Object storage (Cloudflare R2, S3 API) | `aioboto3` | 15.5.0 | M4 |
 | Image processing | `pillow` | 13.0.0 | M4 |
@@ -59,32 +46,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-```
-wyd-backend/
-├── app/
-│   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
-│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, client IP (get_valid_client_ip), typed Annotated deps
-│   │                      # csrf_custom_header_validation (app-level, CSRF); (planned: rate-limit deps)
-│   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
-│   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes, CSRF header name)
-│   │                      # (planned: logging.py in M6)
-│   ├── db/                # engine.py (engine + async_sessionmaker, created in the lifespan), base.py (DeclarativeBase + naming convention)
-│   ├── models/            # SQLAlchemy ORM models, one file per table (user.py, session.py, refresh_token.py, post.py…)
-│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
-│   ├── repositories/      # DB queries only, no business rules
-│   ├── services/          # business logic + authorization checks; calls repositories
-│   ├── routes/v1/         # thin HTTP routers: parse → call service → return schema (auth, users, posts, sessions)
-│   ├── utils/             # DB error → domain error translation, shared validators
-│   ├── scripts/           # dev tools (print_ddl)
-│   ├── websockets/        # (planned, M3) connection manager, event envelope schemas, WS router, event handlers
-│   └── middleware/        # (planned, H1) security headers, request ID, body size limit
-├── alembic/ + alembic.ini
-├── tests/                 # conftest.py, helpers.py; auth/, users/, posts/, repositories/, db/; app-wide test_csrf, test_config, test_dependencies, test_main
-├── compose.yaml           # Postgres for tests
-├── example.env            # every setting with dummy values, committed
-├── .env                   # real secrets, NEVER committed
-└── pyproject.toml
-```
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), `app/middleware/` (H1: security headers, request ID, body size limit), `core/logging.py` (M6), rate-limit deps in `dependencies.py` (H1). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Layer rules** (Claude points out violations in reviews):
 - Dependency direction: `routes → services → repositories → models`. Never the other way round.
@@ -243,20 +205,8 @@ Principles:
 4. Claude has reviewed it against the security items tagged for this milestone or earlier.
 5. `version` in `pyproject.toml` bumped to match (then `uv lock`), a git tag `vX.Y.0`, and a GitHub Release with short notes. This teaches semantic versioning.
 
-### M0: Walking skeleton → `v0.0.1` (aim: 1–2 evenings)
-- **Build:** move to `app/main.py`, set up pydantic-settings config + `.env` / `example.env`, an async SQLAlchemy engine to Neon, `GET /health` that runs `SELECT 1`, and CORS.
-- **Deploy:** Render or Railway (check current free tiers and WebSocket support). Auto-deploy from `main` with env vars set in the dashboard, a single uvicorn worker, and Neon branches `main` (prod) and `dev` (local).
-- **Learn:** ASGI/uvicorn, 12-factor config, the async engine/session lifecycle, Neon pooled vs. direct connections, and how the platform builds a uv project.
-- **Done when:** the public `/health` returns OK, including the DB check.
-
-### M1: Accounts → `v0.1.0` (demo: live Swagger `/docs`)
-- **Build:** `User` model + Alembic (first migration; migrations run as a pre-deploy step using the direct Neon URL), register, login, logout, `GET/PATCH /users/me`, and `GET /users/{username}`. Argon2id. An access JWT in an httpOnly cookie, and a `get_current_user` dependency. Basic profile fields: display name, bio, pronouns, accent color, theme.
-- **Learn:** Alembic autogenerate (and *reviewing* what it generates), Argon2id, JWT anatomy and validation, cookie flags, dependency injection, Create/Read/Update schemas, layering.
-- **Manual testing:** Swagger UI. (A committed `requests.http` file was planned but never added; the H1 pytest suite replaced it.)
-
-### M2: Social → `v0.2.0` (demo: live Swagger `/docs`)
-- **Build:** posts CRUD, idempotent like/unlike, a keyset-paginated feed, a user's posts, blocking, and a privacy setting for who can see posts.
-- **Learn:** relationships, N+1 queries and eager loading, keyset pagination, unique constraints and race conditions, authorization/IDOR in services, counting likes (a denormalized counter vs. `COUNT(*)`).
+### M0–M2: done
+M0 walking skeleton (`v0.0.1`), M1 accounts (`v0.1.0`) and M2 social (`v0.2.0`) are built and deployed on Railway. Migrations run as a pre-deploy step using the direct Neon URL.
 
 ### H1: Hardening and safety net → `v0.3.0` (no new features)
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:

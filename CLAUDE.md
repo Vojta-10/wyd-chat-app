@@ -49,24 +49,14 @@ Claude **actively reminds** the user to:
 
 ## Monorepo layout
 
-```
-wyd-chat-app/
-├── CLAUDE.md                 # this file (project-wide)
-├── README.md                 # public overview + roadmap
-├── .pre-commit-config.yaml   # repo-wide hooks: ruff, ruff-format, gitleaks, mypy (strict)
-├── specs/                    # gitignored: feature specs (in-progress/, finished/<milestone>/), see specs/README.md
-├── wyd-backend/              # FastAPI backend → see wyd-backend/CLAUDE.md
-└── wyd-frontend/             # React + Vite + TypeScript SPA (not started yet, F1)
-```
-
-Each sub-project has its own `CLAUDE.md` with the detailed specs.
+`wyd-backend/` (FastAPI) and, from F1, `wyd-frontend/` (not started yet). Each sub-project has its own `CLAUDE.md` with the detailed specs.
 
 ## Stack summary
 
-- **Backend:** Python 3.14, uv, FastAPI 0.162, Pydantic 2, SQLAlchemy 2.1 (async) + asyncpg, Alembic, PostgreSQL on Neon. *Planned:* WebSockets (M3), Cloudflare R2 (S3-compatible) for images (M4).
+- **Backend:** FastAPI + async SQLAlchemy on PostgreSQL (Neon); see `wyd-backend/CLAUDE.md`. *Planned:* WebSockets (M3), Cloudflare R2 (S3-compatible) for images (M4).
 - **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, server-side sessions, CSRF protection via a required custom header on unsafe methods plus a startup-validated CORS allowlist (built). *Planned:* a signed CSRF token and Fetch Metadata (RP), TOTP 2FA and OAuth (GitHub/Google) (M5).
 - **Frontend (planned, F1):** React + Vite + TypeScript. In dev, Vite's proxy serves it and the API from one origin. The first deploy uses one custom domain (`app.` + `api.`): different origins but the same *site*, so CORS (with credentials) and cookie settings matter.
-- **Tooling (added just in time, mostly in milestone H1):** built: ruff (lint + format), mypy (strict), pytest, Docker (Postgres for tests), pre-commit with gitleaks. *Planned (H1 step 4):* pip-audit, bandit, GitHub Actions CI.
+- **Tooling:** added just in time, mostly in H1. *Planned (H1 step 4):* pip-audit, bandit, GitHub Actions CI.
 
 ## Milestones (overview)
 
