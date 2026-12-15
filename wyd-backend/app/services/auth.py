@@ -1,12 +1,14 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from limits.aio.strategies import MovingWindowRateLimiter
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.constants import (
     DUMMY_HASH_PASSWORD,
+    LOGIN_EMAIL_IP_LIMITS,
     SESSION_ABSOLUTE_LIFETIME,
     SESSION_IDLE_TIMEOUT,
     USER_AGENT_MAX_LENGTH,
@@ -46,6 +48,7 @@ from app.repositories.user import (
     update_user_hash,
 )
 from app.schemas.user import UserCreate, UserLogin
+from app.utils.rate_limit_keys import email_identifier, ip_identifier
 
 
 async def register_account(session: AsyncSession, payload: UserCreate) -> User:
@@ -60,6 +63,7 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
 
 async def login_account(
     session: AsyncSession,
+    rate_limiter: MovingWindowRateLimiter,
     payload: UserLogin,
     jwt_token_lifetime: int,
     jwt_secret: SecretStr,
@@ -103,6 +107,12 @@ async def login_account(
         now + SESSION_IDLE_TIMEOUT,
         now + SESSION_ABSOLUTE_LIFETIME,
     )
+
+    for limit in LOGIN_EMAIL_IP_LIMITS:
+        await rate_limiter.clear(
+            limit, email_identifier(payload.email), ip_identifier(ip)
+        )
+
     raw_refresh_token = create_refresh_token()
     hashed_token = hash_refresh_token(raw_refresh_token)
     await insert_new_refresh_token(session, session_id, hashed_token)

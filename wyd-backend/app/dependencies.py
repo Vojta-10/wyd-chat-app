@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import AsyncGenerator
 from typing import Annotated
 from uuid import UUID
@@ -6,13 +7,29 @@ from uuid import UUID
 from fastapi import Cookie, Depends, Request
 from fastapi.exceptions import HTTPException
 from fastapi.security import APIKeyHeader
+from limits import RateLimitItem
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.constants import ACCESS_COOKIE_NAME, CSRF_HEADER_NAME, IP_HEADER_NAME
-from app.core.exceptions import GenericServerError, InactiveAccount, InvalidToken
+from app.core.constants import (
+    ACCESS_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    IP_HEADER_NAME,
+    LOGIN_EMAIL_IP_LIMITS,
+    LOGIN_EMAIL_LIMIT,
+    LOGIN_IP_LIMIT,
+)
+from app.core.exceptions import (
+    GenericServerError,
+    InactiveAccount,
+    InvalidToken,
+    TooManyRequests,
+)
 from app.models.user import User
+from app.schemas.user import UserLogin
 from app.services.auth import get_user_session_id_from_access_token
+from app.utils.rate_limit_keys import email_identifier, ip_identifier
 from app.utils.validations import parse_ip_address
 
 header_schema = APIKeyHeader(
@@ -108,9 +125,39 @@ async def csrf_custom_header_validation(
         raise HTTPException(status_code=403, detail=f"{CSRF_HEADER_NAME} not present")
 
 
+async def login_rate_limit(request: Request, payload: UserLogin, ip: GetIpDep) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    identifier_key_ip = ip_identifier(ip)
+    identifier_key_email = email_identifier(payload.email)
+    exceeded = False
+    max_timeout: float = 0
+
+    async def login_ratelimit_helper(item: RateLimitItem, *identifiers: str) -> None:
+        nonlocal max_timeout
+        nonlocal exceeded
+        if not await rate_limiter.hit(item, *identifiers):
+            exceeded = True
+            timeout = (
+                await rate_limiter.get_window_stats(item, *identifiers)
+            ).reset_time - time.time()
+
+            max_timeout = max(max_timeout, timeout)
+
+    for limit in LOGIN_EMAIL_IP_LIMITS:
+        await login_ratelimit_helper(limit, identifier_key_email, identifier_key_ip)
+
+    await login_ratelimit_helper(LOGIN_IP_LIMIT, identifier_key_ip)
+
+    await login_ratelimit_helper(LOGIN_EMAIL_LIMIT, identifier_key_email)
+
+    if exceeded:
+        raise TooManyRequests(max_timeout)
+
+
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
 type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
     User | None, Depends(get_current_user_optional)
 ]
 type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip)]
+type LoginRatelimitDep = Annotated[None, Depends(login_rate_limit)]
