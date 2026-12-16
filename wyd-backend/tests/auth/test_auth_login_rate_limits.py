@@ -16,7 +16,7 @@ from app.core.constants import (
     RATE_LIMITED_MESSAGE,
 )
 from app.models.session import TokenSession
-from tests.helpers import TEST_PASSWORD, ClientFactory, SessionFactory
+from tests.helpers import TEST_PASSWORD, ClientFactory, SessionFactory, fill
 
 EMAIL = "victim@example.com"
 IP = "203.0.113.7"
@@ -25,13 +25,6 @@ WRONG_PASSWORD = "wrong-password-123"
 PER_MINUTE, PER_HOUR, PER_DAY = LOGIN_EMAIL_IP_LIMITS
 # A fixed, realistic start for the time-travel tests below.
 START = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-
-
-async def fill(
-    rate_limiter: MovingWindowRateLimiter, limit: RateLimitItem, *identifiers: str
-) -> None:
-    for _ in range(limit.amount):
-        assert await rate_limiter.hit(limit, *identifiers)
 
 
 # Only the one limit is full, so the 429 can only come from it (L2-L4, L7, L8).

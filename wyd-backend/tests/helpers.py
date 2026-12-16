@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 
 from httpx import AsyncClient
 from jwt import encode
+from limits import RateLimitItem
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -144,3 +146,10 @@ def create_access_token_test_tool(
         algorithm=jwt_encoding_algorithm,
     )
     return jwt_token
+
+
+async def fill(
+    rate_limiter: MovingWindowRateLimiter, limit: RateLimitItem, *identifiers: str
+) -> None:
+    for _ in range(limit.amount):
+        assert await rate_limiter.hit(limit, *identifiers)

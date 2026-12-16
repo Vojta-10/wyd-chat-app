@@ -41,6 +41,9 @@ REFRESH_SESSION_LIMIT: Final = RateLimitItemPerMinute(10, namespace="refresh-ses
 # ~4x/h and a NAT (eduroam, CGNAT) puts many devices behind one IP. Raise it if
 # real traffic gets near it.
 REFRESH_IP_LIMIT: Final = RateLimitItemPerMinute(60, namespace="refresh-ip")
+# Global baseline, every path except /health. Loose: it only stops floods, and
+# it also caps paths that match no route, which no dependency ever sees.
+GLOBAL_IP_LIMIT: Final = RateLimitItemPerMinute(600, namespace="global-ip")
 # One body for every limit: naming the limit or the account would leak.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 

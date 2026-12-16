@@ -39,6 +39,7 @@ from app.core.exceptions import (
 )
 from app.db.engine import initialize
 from app.dependencies import SessionDep, csrf_custom_header_validation
+from app.middleware.baseline_rate_limit import BaselineRateLimitMiddleware
 from app.routes.v1.auth_route import auth_router
 from app.routes.v1.posts_route import posts_router
 from app.routes.v1.sessions_route import sessions_router
@@ -55,6 +56,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan, dependencies=[Depends(csrf_custom_header_validation)])
+
+app.add_middleware(BaselineRateLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,

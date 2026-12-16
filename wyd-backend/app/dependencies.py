@@ -15,7 +15,6 @@ from app.core.config import Settings, get_settings
 from app.core.constants import (
     ACCESS_COOKIE_NAME,
     CSRF_HEADER_NAME,
-    IP_HEADER_NAME,
     LOGIN_EMAIL_IP_LIMITS,
     LOGIN_EMAIL_LIMIT,
     LOGIN_IP_LIMIT,
@@ -23,7 +22,6 @@ from app.core.constants import (
     REGISTER_IP_LIMIT,
 )
 from app.core.exceptions import (
-    GenericServerError,
     InactiveAccount,
     InvalidToken,
     TooManyRequests,
@@ -31,9 +29,9 @@ from app.core.exceptions import (
 from app.models.user import User
 from app.schemas.user import UserLogin
 from app.services.auth import get_user_session_id_from_access_token
+from app.utils.ip_rule import get_valid_client_ip
 from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
 from app.utils.rate_limit_keys import email_identifier, ip_identifier
-from app.utils.validations import parse_ip_address
 
 header_schema = APIKeyHeader(
     name=CSRF_HEADER_NAME,
@@ -65,21 +63,10 @@ GetSettingsDep = Annotated[Settings, Depends(get_settings)]
 type GetAccessToken = Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)]
 
 
-async def get_valid_client_ip(request: Request, settings: GetSettingsDep) -> str | None:
-    if settings.ENVIRONMENT == "prod":
-        ip = request.headers.get(IP_HEADER_NAME)
-        if not ip or parse_ip_address(ip) is None:
-            dependencies_logger.error(
-                msg=f"{IP_HEADER_NAME} in prod came invalid, missing IP"
-            )
-            raise GenericServerError()
-        return parse_ip_address(ip)
-    else:
-        if request.client is None:
-            return None
-        else:
-            ip = request.client.host
-        return parse_ip_address(ip)
+async def get_valid_client_ip_dep(
+    request: Request, settings: GetSettingsDep
+) -> str | None:
+    return get_valid_client_ip(request, settings, dependencies_logger)
 
 
 async def get_current_user(
@@ -199,7 +186,7 @@ type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
     User | None, Depends(get_current_user_optional)
 ]
-type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip)]
+type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip_dep)]
 type LoginRatelimitDep = Annotated[None, Depends(login_rate_limit)]
 type RefreshRatelimitDep = Annotated[None, Depends(refresh_rate_limit)]
 type RegisterRatelimitDep = Annotated[None, Depends(register_rate_limit)]
