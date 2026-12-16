@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from app.core.config import Settings
 from app.core.constants import (
     DUMMY_HASH_PASSWORD,
     LOGIN_EMAIL_IP_LIMITS,
+    REFRESH_SESSION_LIMIT,
     SESSION_ABSOLUTE_LIFETIME,
     SESSION_IDLE_TIMEOUT,
     USER_AGENT_MAX_LENGTH,
@@ -17,6 +19,7 @@ from app.core.exceptions import (
     InactiveAccount,
     InvalidCredentials,
     InvalidToken,
+    TooManyRequests,
 )
 from app.core.security import (
     create_access_token,
@@ -146,7 +149,10 @@ async def get_user_session_id_from_access_token(
 
 
 async def refresh_token_service(
-    session: AsyncSession, refresh_token: str | None, settings: Settings
+    rate_limiter: MovingWindowRateLimiter,
+    session: AsyncSession,
+    refresh_token: str | None,
+    settings: Settings,
 ) -> tuple[datetime, str, str, datetime]:
     if refresh_token is None:
         raise InvalidToken()
@@ -155,6 +161,14 @@ async def refresh_token_service(
     if row is None:
         raise InvalidToken()
     replaced_at, token_session = row
+
+    identifier = str(token_session.family_id)
+    if not await rate_limiter.hit(REFRESH_SESSION_LIMIT, identifier):
+        timeout = (
+            await rate_limiter.get_window_stats(REFRESH_SESSION_LIMIT, identifier)
+        ).reset_time - time.time()
+        raise TooManyRequests(timeout)
+
     user_id = token_session.user_id
     user = await get_user_by_id(session, user_id)
     if user is None or not user.is_active:

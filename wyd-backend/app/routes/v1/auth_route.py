@@ -80,13 +80,16 @@ async def login(
 
 @auth_router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
 async def refresh(
+    request: Request,
     response: Response,
     session: SessionDep,
     settings: GetSettingsDep,
     _: RefreshRatelimitDep,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> None:
-    tokens = await refresh_token_service(session, refresh_token, settings)
+    tokens = await refresh_token_service(
+        request.app.state.rate_limiter, session, refresh_token, settings
+    )
     expiry, refresh_tok, access_tok, now = tokens
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
