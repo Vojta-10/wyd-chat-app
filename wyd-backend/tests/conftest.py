@@ -84,6 +84,31 @@ async def session_factory() -> AsyncGenerator[SessionFactory]:
         delattr(app.state, "session_factory")
 
 
+# Only for concurrent tests, that do not commit!!!
+@pytest.fixture(name="concurrent_session_factory")
+async def concurrent_session_factory(
+    session_factory: SessionFactory,
+) -> AsyncGenerator[SessionFactory]:
+    from app.main import app
+
+    engine = create_async_engine(
+        get_settings().DATABASE_URL_POOLING.get_secret_value(),
+    )
+
+    conc_session_factory = async_sessionmaker(
+        bind=engine,
+        expire_on_commit=False,
+    )
+
+    app.state.session_factory = conc_session_factory
+
+    try:
+        yield conc_session_factory
+    finally:
+        await engine.dispose()
+        app.state.session_factory = session_factory
+
+
 @pytest.fixture(name="session")
 async def session_fixture(
     session_factory: SessionFactory,
