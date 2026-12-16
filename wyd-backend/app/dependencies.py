@@ -20,6 +20,7 @@ from app.core.constants import (
     LOGIN_EMAIL_LIMIT,
     LOGIN_IP_LIMIT,
     REFRESH_IP_LIMIT,
+    REGISTER_IP_LIMIT,
 )
 from app.core.exceptions import (
     GenericServerError,
@@ -30,6 +31,7 @@ from app.core.exceptions import (
 from app.models.user import User
 from app.schemas.user import UserLogin
 from app.services.auth import get_user_session_id_from_access_token
+from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
 from app.utils.rate_limit_keys import email_identifier, ip_identifier
 from app.utils.validations import parse_ip_address
 
@@ -155,14 +157,20 @@ async def login_rate_limit(request: Request, payload: UserLogin, ip: GetIpDep) -
         raise TooManyRequests(max_timeout)
 
 
+async def register_rate_limit(request: Request, ip: GetIpDep) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    identifier_key_ip = ip_identifier(ip)
+    await rate_limit_hit_raise_if_too_many(
+        rate_limiter, REGISTER_IP_LIMIT, identifier_key_ip
+    )
+
+
 async def refresh_rate_limit(request: Request, ip: GetIpDep) -> None:
     rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
     identifier_key_ip = ip_identifier(ip)
-    if not await rate_limiter.hit(REFRESH_IP_LIMIT, identifier_key_ip):
-        timeout = (
-            await rate_limiter.get_window_stats(REFRESH_IP_LIMIT, identifier_key_ip)
-        ).reset_time - time.time()
-        raise TooManyRequests(timeout)
+    await rate_limit_hit_raise_if_too_many(
+        rate_limiter, REFRESH_IP_LIMIT, identifier_key_ip
+    )
 
 
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
@@ -173,3 +181,4 @@ type GetCurrentUserOptionalDep = Annotated[
 type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip)]
 type LoginRatelimitDep = Annotated[None, Depends(login_rate_limit)]
 type RefreshRatelimitDep = Annotated[None, Depends(refresh_rate_limit)]
+type RegisterRatelimitDep = Annotated[None, Depends(register_rate_limit)]

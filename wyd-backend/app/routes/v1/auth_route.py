@@ -15,6 +15,7 @@ from app.dependencies import (
     GetSettingsDep,
     LoginRatelimitDep,
     RefreshRatelimitDep,
+    RegisterRatelimitDep,
     SessionDep,
 )
 from app.models.user import User
@@ -35,7 +36,9 @@ auth_router = APIRouter(tags=["auth"])
     status_code=status.HTTP_201_CREATED,
     response_model=UserSummary,
 )
-async def register(session: SessionDep, payload: UserCreate) -> User:
+async def register(
+    session: SessionDep, payload: UserCreate, _: RegisterRatelimitDep
+) -> User:
     return await register_account(session, payload)
 
 

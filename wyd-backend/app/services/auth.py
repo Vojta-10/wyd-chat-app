@@ -1,4 +1,3 @@
-import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -19,7 +18,6 @@ from app.core.exceptions import (
     InactiveAccount,
     InvalidCredentials,
     InvalidToken,
-    TooManyRequests,
 )
 from app.core.security import (
     create_access_token,
@@ -51,6 +49,7 @@ from app.repositories.user import (
     update_user_hash,
 )
 from app.schemas.user import UserCreate, UserLogin
+from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
 from app.utils.rate_limit_keys import email_identifier, ip_identifier
 
 
@@ -162,12 +161,10 @@ async def refresh_token_service(
         raise InvalidToken()
     replaced_at, token_session = row
 
-    identifier = str(token_session.family_id)
-    if not await rate_limiter.hit(REFRESH_SESSION_LIMIT, identifier):
-        timeout = (
-            await rate_limiter.get_window_stats(REFRESH_SESSION_LIMIT, identifier)
-        ).reset_time - time.time()
-        raise TooManyRequests(timeout)
+    session_identifier = str(token_session.family_id)
+    await rate_limit_hit_raise_if_too_many(
+        rate_limiter, REFRESH_SESSION_LIMIT, session_identifier
+    )
 
     user_id = token_session.user_id
     user = await get_user_by_id(session, user_id)
