@@ -20,7 +20,7 @@ The backend of **WYD**: a REST API for a social app with accounts, profiles, pos
 - **Rate limits without lockouts.** Stacked windows that back off, where refused attempts cost nothing, proven by a concurrency test. [→](docs/design.md#rate-limits)
 - **CSRF protection a new route can't forget.** One global check, backed by a CORS allowlist validated at startup. [→](docs/design.md#csrf-and-cors)
 - **The database guards the invariants.** Unique indexes instead of racy checks, idempotent likes, trigger-kept counters, blocks inside the SQL. [→](docs/design.md#posts-likes-and-feed)
-- **Tested like it matters.** 480+ tests against a real Postgres, authorization-negative tests for every endpoint, and an AI-assisted adversarial review with proof-of-concept tests before each merge. [→](docs/security.md)
+- **Tested like it matters.** 480+ tests against a real Postgres with 98% line and branch coverage, authorization-negative tests for every endpoint, and an AI-assisted adversarial review with proof-of-concept tests before each merge. [→](docs/security.md)
 
 ## Architecture
 
