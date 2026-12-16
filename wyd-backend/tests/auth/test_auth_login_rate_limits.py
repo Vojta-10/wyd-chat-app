@@ -462,3 +462,33 @@ async def test_auth_login_rate_limits_20_burst_wrong_attempts_only_minute_timeou
             "/v1/auth/login", json={"email": EMAIL, "password": TEST_PASSWORD}
         )
         assert attempt.status_code == 200
+
+
+# Audit finding #1: one IP sends a whole email cap's worth of wrong logins. Only
+# the 5 attempts that passed every limit may count against the email, so the
+# victim can still log in from elsewhere. Red on the code before ba86c26.
+async def test_auth_login_rate_limits_one_ip_cannot_lock_an_email_for_everyone(
+    create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
+) -> None:
+    victim = create_client(client_host="198.51.100.9")
+    register = await victim.post(
+        "/v1/auth/register",
+        json={"email": EMAIL, "password": TEST_PASSWORD, "username": "vojta123"},
+    )
+    assert register.status_code == 201
+    attacker = create_client(client_host=IP)
+
+    statuses = [
+        (await wrong_password_login(attacker)).status_code
+        for _ in range(LOGIN_EMAIL_LIMIT.amount)
+    ]
+    login = await victim.post(
+        "/v1/auth/login", json={"email": EMAIL, "password": TEST_PASSWORD}
+    )
+
+    assert statuses.count(401) == PER_MINUTE.amount
+    assert statuses.count(429) == LOGIN_EMAIL_LIMIT.amount - PER_MINUTE.amount
+    email_stats = await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, EMAIL)
+    # 5 from the attacker, 1 from the victim's own successful login
+    assert email_stats.remaining == LOGIN_EMAIL_LIMIT.amount - PER_MINUTE.amount - 1
+    assert login.status_code == 200
