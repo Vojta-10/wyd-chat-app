@@ -19,6 +19,7 @@ from app.core.constants import (
     LOGIN_EMAIL_IP_LIMITS,
     LOGIN_EMAIL_LIMIT,
     LOGIN_IP_LIMIT,
+    REFRESH_IP_LIMIT,
 )
 from app.core.exceptions import (
     GenericServerError,
@@ -154,6 +155,16 @@ async def login_rate_limit(request: Request, payload: UserLogin, ip: GetIpDep) -
         raise TooManyRequests(max_timeout)
 
 
+async def refresh_rate_limit(request: Request, ip: GetIpDep) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    identifier_key_ip = ip_identifier(ip)
+    if not await rate_limiter.hit(REFRESH_IP_LIMIT, identifier_key_ip):
+        timeout = (
+            await rate_limiter.get_window_stats(REFRESH_IP_LIMIT, identifier_key_ip)
+        ).reset_time - time.time()
+        raise TooManyRequests(timeout)
+
+
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
 type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
@@ -161,3 +172,4 @@ type GetCurrentUserOptionalDep = Annotated[
 ]
 type GetIpDep = Annotated[str | None, Depends(get_valid_client_ip)]
 type LoginRatelimitDep = Annotated[None, Depends(login_rate_limit)]
+type RefreshRatelimitDep = Annotated[None, Depends(refresh_rate_limit)]

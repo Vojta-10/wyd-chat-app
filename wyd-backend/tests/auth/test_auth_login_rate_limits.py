@@ -1,7 +1,7 @@
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
-from httpx import Response
+from httpx import AsyncClient, Response
 from limits import RateLimitItem
 from limits.aio.strategies import MovingWindowRateLimiter
 from pytest import MonkeyPatch, mark
@@ -23,6 +23,8 @@ IP = "203.0.113.7"
 WRONG_PASSWORD = "wrong-password-123"
 
 PER_MINUTE, PER_HOUR, PER_DAY = LOGIN_EMAIL_IP_LIMITS
+# A fixed, realistic start for the time-travel tests below.
+START = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 
 
 async def fill(
@@ -342,3 +344,83 @@ async def test_auth_login_rate_limits_many_wrong_password_at_once_5_get_401_rest
     )
     assert called_times == 5
     assert max_concurrent == 5
+
+
+async def wrong_password_login(client: AsyncClient) -> Response:
+    return await client.post(
+        "/v1/auth/login", json={"email": EMAIL, "password": WRONG_PASSWORD}
+    )
+
+
+# The time-travel tests below are paced for 5/min, 10/h and 20/day.
+def test_auth_login_rate_limits_pacing_matches_the_limits() -> None:
+    assert (PER_MINUTE.amount, PER_HOUR.amount, PER_DAY.amount) == (5, 10, 20)
+
+
+# L3: at t=122 the minute is free again but the hour holds 10 attempts. The wait
+# runs until the attempts from t=0 leave the hour. Red if the hour limit is
+# missing, never expires, or Retry-After is the whole window.
+async def test_auth_login_rate_limits_hour_blocks_11th_until_a_slot_frees(
+    create_client: ClientFactory,
+) -> None:
+    client = create_client(client_host=IP)
+
+    with travel(START, tick=False) as traveller:
+        for _ in range(5):
+            assert (await wrong_password_login(client)).status_code == 401
+        traveller.shift(timedelta(seconds=61))
+        for _ in range(5):
+            assert (await wrong_password_login(client)).status_code == 401
+
+        traveller.shift(timedelta(seconds=61))
+        blocked = await wrong_password_login(client)
+        assert blocked.status_code == 429
+        assert blocked.headers["Retry-After"] == str(3600 - 122)
+
+        traveller.shift(timedelta(seconds=3600 - 122 + 1))
+        assert (await wrong_password_login(client)).status_code == 401
+
+
+# L4: four batches of 5, two hours apart in pairs, so at t=10900 the minute and
+# the hour are empty and only the day is full. Red if the day limit is missing,
+# never expires, or Retry-After comes from a shorter window.
+async def test_auth_login_rate_limits_day_blocks_21st_until_a_slot_frees(
+    create_client: ClientFactory,
+) -> None:
+    client = create_client(client_host=IP)
+
+    with travel(START, tick=False) as traveller:
+        for wait in (0, 61, 7200 - 61, 61):
+            traveller.shift(timedelta(seconds=wait))
+            for _ in range(5):
+                assert (await wrong_password_login(client)).status_code == 401
+
+        traveller.shift(timedelta(seconds=10900 - 7261))
+        blocked = await wrong_password_login(client)
+        assert blocked.status_code == 429
+        assert blocked.headers["Retry-After"] == str(86400 - 10900)
+
+        traveller.shift(timedelta(seconds=86400 - 10900 + 1))
+        assert (await wrong_password_login(client)).status_code == 401
+
+
+# Refused attempts record nothing, so the wait counts down from the first slot.
+# Red if Retry-After were a constant (the window length) or if a refused
+# attempt moved the window.
+async def test_auth_login_rate_limits_retry_after_shrinks_while_waiting(
+    create_client: ClientFactory,
+) -> None:
+    client = create_client(client_host=IP)
+
+    with travel(START, tick=False) as traveller:
+        for _ in range(5):
+            assert (await wrong_password_login(client)).status_code == 401
+
+        traveller.shift(timedelta(seconds=10))
+        first = await wrong_password_login(client)
+        traveller.shift(timedelta(seconds=30))
+        second = await wrong_password_login(client)
+
+    assert first.status_code == second.status_code == 429
+    assert first.headers["Retry-After"] == "50"
+    assert second.headers["Retry-After"] == "20"

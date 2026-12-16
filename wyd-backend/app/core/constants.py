@@ -37,6 +37,10 @@ LOGIN_IP_LIMIT: Final = RateLimitItemPerMinute(30, namespace="login-ip")
 REGISTER_IP_LIMIT: Final = RateLimitItemPerHour(5, namespace="register-ip")
 # Keyed per session: every successful rotation inserts a refresh_tokens row.
 REFRESH_SESSION_LIMIT: Final = RateLimitItemPerMinute(10, namespace="refresh-session")
+# Refresh, source: one IP trying many tokens. Loose because one device refreshes
+# ~4x/h and a NAT (eduroam, CGNAT) puts many devices behind one IP. Raise it if
+# real traffic gets near it.
+REFRESH_IP_LIMIT: Final = RateLimitItemPerMinute(60, namespace="refresh-ip")
 # One body for every limit: naming the limit or the account would leak.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 

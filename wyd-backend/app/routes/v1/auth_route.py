@@ -14,6 +14,7 @@ from app.dependencies import (
     GetIpDep,
     GetSettingsDep,
     LoginRatelimitDep,
+    RefreshRatelimitDep,
     SessionDep,
 )
 from app.models.user import User
@@ -82,6 +83,7 @@ async def refresh(
     response: Response,
     session: SessionDep,
     settings: GetSettingsDep,
+    _: RefreshRatelimitDep,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> None:
     tokens = await refresh_token_service(session, refresh_token, settings)
