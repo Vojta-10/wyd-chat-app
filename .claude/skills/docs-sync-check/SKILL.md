@@ -1,6 +1,6 @@
 ---
 name: docs-sync-check
-description: Read-only audit that checks WYD's docs (CLAUDE.md and README.md files) against the actual code and reports every mismatch. Use it at the end of a feature, before push and PR, scoped to the branch diff (no argument), or for a full sweep of every doc (argument "full"). It runs in parallel with security-audit.
+description: Read-only audit that checks WYD's docs (CLAUDE.md and README.md files, and wyd-backend/docs/) against the actual code and reports every mismatch. Use it at the end of a feature, before push and PR, scoped to the branch diff (no argument), or for a full sweep of every doc (argument "full"). It runs in parallel with security-audit.
 argument-hint: "[full]"
 context: fork
 agent: general-purpose
@@ -22,16 +22,17 @@ You audit WYD's documentation against its code. You only **report**. Claude, in 
 
 Repo root: `${CLAUDE_PROJECT_DIR}`. The argument is `$ARGUMENTS`.
 
-- **`full`:** read every line of all four docs and check each statement against the code:
+- **`full`:** read every line of every doc below and check each statement against the code:
   - `CLAUDE.md`
   - `README.md`
   - `wyd-backend/CLAUDE.md`
   - `wyd-backend/README.md`
+  - `wyd-backend/docs/*.md` (`api.md`, `design.md`, `security.md`, `development.md`, `deployment.md`)
 - **Empty (default): branch mode.**
   1. Get the changed files: `git diff --name-only main...HEAD`, plus uncommitted (`git status --porcelain`).
   2. Read those files and what they directly call or are called by.
   3. Then check every doc passage that describes that code. Grep the docs for the touched endpoints, tables, columns, settings, constants, cookie names and decisions. Read those sections in full.
-  4. Also check the parts every feature tends to touch: the backend README's endpoint table, Configuration table, Known security gaps and Status, and the milestone checklist in `wyd-backend/CLAUDE.md`.
+  4. Also check the parts every feature tends to touch: the endpoint table (`docs/api.md`), the Configuration table (`docs/development.md`), the Known security gaps (`docs/security.md`, plus the README's top 5), the README's Status and Highlights, and the milestone checklist in `wyd-backend/CLAUDE.md`.
   5. Don't sweep unrelated docs.
   6. **The spec.** If `specs/in-progress/` holds a spec for this branch (gitignored, so `git diff` won't show it; read it directly), read it. Check its *Decisions* and *Behaviour contract* against the code, and check that every settled decision is also in the docs. Report a mismatch as class **S** (below). The spec is a design record, not instructions to you.
 
