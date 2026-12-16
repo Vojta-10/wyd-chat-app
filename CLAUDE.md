@@ -55,7 +55,7 @@ Claude **actively reminds** the user to:
 ## Stack summary
 
 - **Backend:** FastAPI + async SQLAlchemy on PostgreSQL (Neon); see `wyd-backend/CLAUDE.md`. *Planned:* WebSockets (M3), Cloudflare R2 (S3-compatible) for images (M4).
-- **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, server-side sessions, CSRF protection via a required custom header on unsafe methods plus a startup-validated CORS allowlist (built). *Planned:* a signed CSRF token and Fetch Metadata (RP), TOTP 2FA and OAuth (GitHub/Google) (M5).
+- **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, server-side sessions, CSRF protection via a required custom header on unsafe methods plus a startup-validated CORS allowlist, rate limits on register/login/refresh (in-memory, so one worker until M7) with the client IP from Railway's `X-Real-IP` (built). *Planned:* a signed CSRF token and Fetch Metadata (RP), TOTP 2FA and OAuth (GitHub/Google) (M5).
 - **Frontend (planned, F1):** React + Vite + TypeScript. In dev, Vite's proxy serves it and the API from one origin. The first deploy uses one custom domain (`app.` + `api.`): different origins but the same *site*, so CORS (with credentials) and cookie settings matter.
 - **Tooling:** added just in time, mostly in H1. *Planned (H1 step 4):* pip-audit, bandit, GitHub Actions CI.
 
