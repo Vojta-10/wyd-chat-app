@@ -359,6 +359,67 @@ async def test_auth_login_rate_limits_many_wrong_password_at_once_5_get_401_rest
     assert max_concurrent == 5
 
 
+# G1/G2: only one limit is nearly full, and five attempts pass every test()
+# together. Each attempt has its own email (ip row) or its own IP (email row), so
+# no other limit is shared. Only the hit() of the nearly full limit can stop the
+# losers. Red if that hit() result is ignored: all five get 401.
+@mark.parametrize(
+    ("limit", "key", "attempts"),
+    [
+        (LOGIN_IP_LIMIT, IP, [(f"user{i}@example.com", IP) for i in range(5)]),
+        (LOGIN_EMAIL_LIMIT, EMAIL, [(EMAIL, f"198.51.100.{i}") for i in range(5)]),
+    ],
+    ids=["ip", "email"],
+)
+async def test_auth_login_rate_limits_race_losers_of_one_limit_get_429(
+    concurrent_session_factory: SessionFactory,
+    create_client: ClientFactory,
+    rate_limiter: MovingWindowRateLimiter,
+    monkeypatch: MonkeyPatch,
+    limit: RateLimitItem,
+    key: str,
+    attempts: list[tuple[str, str]],
+) -> None:
+    free_slots = 2
+    for _ in range(limit.amount - free_slots):
+        assert await rate_limiter.hit(limit, key)
+    called_times = 0
+
+    async def spy(plain_password: str) -> None:
+        nonlocal called_times
+        called_times += 1
+
+    original_test = MovingWindowRateLimiter.test
+
+    async def test_patched(
+        self: MovingWindowRateLimiter,
+        item: RateLimitItem,
+        *identifiers: str,
+        cost: int = 1,
+    ) -> bool:
+        result = await original_test(self, item, *identifiers, cost=cost)
+        await asyncio.sleep(0.05)
+        return result
+
+    monkeypatch.setattr("app.services.auth.hash_password", spy)
+    monkeypatch.setattr(MovingWindowRateLimiter, "test", test_patched)
+
+    async def make_login_attempt(email: str, ip: str) -> Response:
+        return await create_client(client_host=ip).post(
+            "/v1/auth/login", json={"email": email, "password": TEST_PASSWORD}
+        )
+
+    responses = await asyncio.gather(
+        *(make_login_attempt(email, ip) for email, ip in attempts)
+    )
+
+    statuses = [response.status_code for response in responses]
+    assert statuses.count(401) == free_slots
+    assert statuses.count(429) == len(attempts) - free_slots
+    assert called_times == free_slots
+    assert (await rate_limiter.get_window_stats(limit, key)).remaining == 0
+
+
 async def wrong_password_login(client: AsyncClient) -> Response:
     return await client.post(
         "/v1/auth/login", json={"email": EMAIL, "password": WRONG_PASSWORD}

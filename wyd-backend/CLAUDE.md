@@ -269,6 +269,15 @@ Moved up from post-MVP on 2026-12-07.
 - **M6: Polish and observability:** typing indicators, read receipts, unread counts, presence, notifications; structlog JSON logs, request IDs, OpenTelemetry, audit log; a multi-stage non-root Dockerfile.
 - **M8 (optional, at the very end, or saved for the next project): Cloud fundamentals.** WYD stays on Railway. Once the app is finished, learn the basics of one big cloud (AWS, Azure or Google Cloud) and try deploying WYD there: IAM and least privilege, networking (VPC, security groups), a container service (e.g. AWS ECS/App Runner, Azure Container Apps, Google Cloud Run), managed secrets, and billing alerts set up *before* anything else. The user decides at the end whether to do this here or in the next project.
 
+### Ideas backlog (after the MVP, not scheduled)
+Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026-12-16: write them down instead of building them, so they're not forgotten and don't slow the MVP). The user picks from here after the MVP. Claude adds an idea here whenever one is parked, with the date and where it came from.
+- **Account-age tiers for post creation** (2026-12-16, rate-limits design): accounts younger than ~24 h get a stricter post limit. Makes the multi-account (Sybil) attack slower without punishing established users. `users.created_at` already exists.
+- **Duplicate-content detection for posts** (2026-12-16): a rate limit caps *how many*, not *how alike*. E.g. reject a post identical to one of the same user's recent posts.
+- **Mutation testing in CI** (2026-12-16, coverage discussion): `mutmut` or similar, to automate the hand-made mutations used to prove tests can fail. Coverage only shows what never ran.
+- **Partial unique index "one live refresh token per session"** (2026-12-09, considered): `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB enforces it even if a future code path forgets the conditional `UPDATE`.
+- **Conditional like insert** (M2 known gap): `INSERT … SELECT … WHERE NOT EXISTS (block)` to close the like-vs-block race.
+- **Emoji ZWJ sequences in display text** (M1 known limitation): allow U+200D only inside valid emoji sequences (needs an emoji-sequence parser).
+
 ## Testing conventions (from H1)
 
 Before H1, test ideas were marked with `# TODO(test): …`; all of them are now real tests. New untested cases can still get a `TODO(test)` note until the test exists.
