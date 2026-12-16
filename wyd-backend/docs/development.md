@@ -54,6 +54,7 @@ The tests run against a local Postgres in Docker, never against Neon.
 ```bash
 docker compose up -d   # Postgres 18 on 127.0.0.1:5433, database db_testing (password from DB_PASSWORD in .env)
 uv run pytest
+uv run pytest --cov=app --cov-branch   # line + branch coverage report
 ```
 
 `TEST_DATABASE_URL` in `.env` must point at `db_testing` on localhost; `tests/conftest.py` refuses to start otherwise, so a typo can't wipe a real database. The schema is built with Alembic (the triggers don't exist in `create_all`), and each test runs in a transaction that is rolled back.

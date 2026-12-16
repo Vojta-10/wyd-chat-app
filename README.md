@@ -10,7 +10,7 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 - Rate limits that back off instead of locking users out, proven by concurrency tests
 - One global CSRF check plus a CORS allowlist validated at startup
 - Invariants enforced in PostgreSQL: unique indexes, triggers, `CHECK` constraints, keyset pagination
-- 480+ tests against a real database, and an AI-assisted adversarial review with proof-of-concept tests before every merge
+- 480+ tests against a real database (98% line and branch coverage), and an AI-assisted adversarial review with proof-of-concept tests before every merge
 
 ## Repository layout
 

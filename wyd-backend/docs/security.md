@@ -4,7 +4,7 @@ Security is the main thing this project practises. This page is the summary: wha
 
 **Attacker model:** has this public repository, including every limit's numbers, and can send requests from one IP or from thousands. Defences must hold anyway (Kerckhoffs's principle).
 
-**How it's checked:** every endpoint has happy-path, authorization-negative and validation-negative tests against a real Postgres. Before each feature is merged, an AI-assisted adversarial review (an AI agent given the public source and the attacker's goals) reads the change as an attacker and proves suspected holes with throwaway proof-of-concept tests against a local database. Each finding is re-checked before anything changes, and the real ones are fixed together with a regression test.
+**How it's checked:** every endpoint has happy-path, authorization-negative and validation-negative tests against a real Postgres. Before each feature is merged, an AI-assisted adversarial review (an AI agent given the public source and the attacker's goals) reads the change as an attacker and proves suspected holes with throwaway proof-of-concept tests against a local database. Each finding is re-checked before anything changes, and the real ones are fixed together with a regression test. Coverage is 98% of lines and branches (measured 2026-12-16); it shows what is *not* tested, so the important tests are also checked by hand-made mutations: break the guarded line, and the test must fail.
 
 ## Threats and defences
 
