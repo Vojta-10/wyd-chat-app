@@ -138,7 +138,7 @@ async def login_rate_limit(request: Request, payload: UserLogin, ip: GetIpDep) -
     async def login_ratelimit_helper(item: RateLimitItem, *identifiers: str) -> None:
         nonlocal max_timeout
         nonlocal exceeded
-        if not await rate_limiter.hit(item, *identifiers):
+        if not await rate_limiter.test(item, *identifiers):
             exceeded = True
             timeout = (
                 await rate_limiter.get_window_stats(item, *identifiers)
@@ -155,6 +155,27 @@ async def login_rate_limit(request: Request, payload: UserLogin, ip: GetIpDep) -
 
     if exceeded:
         raise TooManyRequests(max_timeout)
+
+    for limit in LOGIN_EMAIL_IP_LIMITS:
+        if not await rate_limiter.hit(limit, identifier_key_email, identifier_key_ip):
+            timeout = (
+                await rate_limiter.get_window_stats(
+                    limit, identifier_key_email, identifier_key_ip
+                )
+            ).reset_time - time.time()
+            raise TooManyRequests(timeout)
+
+    if not await rate_limiter.hit(LOGIN_IP_LIMIT, identifier_key_ip):
+        timeout = (
+            await rate_limiter.get_window_stats(LOGIN_IP_LIMIT, identifier_key_ip)
+        ).reset_time - time.time()
+        raise TooManyRequests(timeout)
+
+    if not await rate_limiter.hit(LOGIN_EMAIL_LIMIT, identifier_key_email):
+        timeout = (
+            await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, identifier_key_email)
+        ).reset_time - time.time()
+        raise TooManyRequests(timeout)
 
 
 async def register_rate_limit(request: Request, ip: GetIpDep) -> None:

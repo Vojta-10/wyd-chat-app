@@ -304,7 +304,20 @@ async def test_auth_login_rate_limits_many_wrong_password_at_once_5_get_401_rest
         await asyncio.sleep(0.2)
         concurrent_counter -= 1
 
+    original_test = MovingWindowRateLimiter.test
+
+    async def test_patched(
+        self: MovingWindowRateLimiter,
+        item: RateLimitItem,
+        *identifiers: str,
+        cost: int = 1,
+    ) -> bool:
+        result = await original_test(self, item, *identifiers, cost=cost)
+        await asyncio.sleep(0.05)
+        return result
+
     monkeypatch.setattr("app.services.auth.hash_password", spy)
+    monkeypatch.setattr(MovingWindowRateLimiter, "test", test_patched)
 
     async def make_login_attempt() -> Response:
         return await client.post(
@@ -424,3 +437,28 @@ async def test_auth_login_rate_limits_retry_after_shrinks_while_waiting(
     assert first.status_code == second.status_code == 429
     assert first.headers["Retry-After"] == "50"
     assert second.headers["Retry-After"] == "20"
+
+
+async def test_auth_login_rate_limits_20_burst_wrong_attempts_only_minute_timeout(
+    create_client: ClientFactory,
+) -> None:
+    good_client = create_client(client_host=IP)
+    register = await good_client.post(
+        "/v1/auth/register",
+        json={"email": EMAIL, "password": TEST_PASSWORD, "username": "vojta123"},
+    )
+    assert register.status_code == 201
+
+    client = create_client(client_host=IP)
+
+    with travel(START, tick=False) as traveller:
+        for _ in range(5):
+            assert (await wrong_password_login(client)).status_code == 401
+        for _ in range(15):
+            assert (await wrong_password_login(client)).status_code == 429
+
+        traveller.shift(timedelta(seconds=120))
+        attempt = await good_client.post(
+            "/v1/auth/login", json={"email": EMAIL, "password": TEST_PASSWORD}
+        )
+        assert attempt.status_code == 200
