@@ -1,0 +1,122 @@
+# Design notes
+
+Why the backend works the way it does, one section per area. For the threat-by-threat summary see [security.md](security.md); for the endpoints see [api.md](api.md).
+
+**Contents:** [Architecture](#architecture) · [Sessions and refresh tokens](#sessions-and-refresh-tokens) · [Rate limits](#rate-limits) · [CSRF and CORS](#csrf-and-cors) · [Accounts](#accounts) · [Profiles](#profiles) · [Posts, likes and feed](#posts-likes-and-feed) · [Blocking and visibility](#blocking-and-visibility) · [Database and lifecycle](#database-and-lifecycle)
+
+## Architecture
+
+Organized by technical layer. Dependencies point one way only: `routes → services → repositories → models`. Routes are thin (parse, call a service, return a schema). Services hold the business rules and authorization checks, raise domain exceptions and know nothing about HTTP; handlers in `core/exceptions.py` map those exceptions to responses. Repositories only run queries. ORM models never leave the API: every response is a Pydantic schema.
+
+## Sessions and refresh tokens
+
+*One login on one device is one server-side session; tokens rotate, and revoking a session works on the next request.*
+
+- **Session = one login on one device.** Login creates a `sessions` row; every access and refresh token from that login belongs to it. The access JWT carries its id as `sid`.
+- **Short access token, checked on every request.** The access token lives 5–15 minutes. On every request the server also checks that its session exists, belongs to the token's user, isn't revoked and hasn't expired, so revoking a session locks it out on the next request, without waiting for the token to expire. A deny-list of token ids couldn't do "log out all devices": the server never sees the thief's token id.
+- **Refresh token:** an opaque random value in a second cookie, `__Secure-refresh-bearer-token` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/v1/auth`, so the browser sends it only to the auth routes). Only its SHA-256 hash is stored (a fast hash is enough for a 256-bit random value; Argon2 is for low-entropy passwords).
+- **Rotation on every refresh.** `POST /v1/auth/refresh` marks the old token replaced and issues a new pair in the same session. Marking it replaced is a conditional `UPDATE … WHERE replaced_at IS NULL`, so two concurrent refreshes with the same token can't both win.
+- **Reuse detection.** A replaced token that comes back after the grace window revokes the whole session: the server can't tell whether the user or a thief sent it, so both lose it. The revoke is committed before the `401`, so the error's rollback can't undo it. Inside the grace window (a few seconds, two tabs refreshing at once) it's just a `401` and the tab retries with the new cookie.
+- **Two deadlines.** A 30-day absolute lifetime fixed at login, plus a 7-day idle timeout that every refresh pushes forward. Either one ending means logging in again.
+- **Revocation:** logout (this session), log out on all devices, revoking one device from the sessions list, reuse detection, and logging in again from the same browser (revokes that browser's previous session, only if it belongs to the same user; this also kills a thief's session that was forked from it). Revoking never overwrites an existing `revoked_at`.
+- **Sessions list.** Shows device (parsed from the user agent on the server), the IP the session logged in from (stored once at login, not updated on refresh) and last use, so you can spot a device you don't recognise and revoke only that one. User agent and IP are display-only and never used to allow or block anything: both are client-controlled. A session that isn't yours gets the same `404` as one that doesn't exist (no IDOR).
+
+## Rate limits
+
+*Backoff instead of lockout: refused attempts cost nothing, and concurrent requests can't all pass on the same count.*
+
+- **The client IP comes from one place.** In production it's Railway's `X-Real-IP`, the only client-IP header Railway documents. It's required: a missing or invalid value means Railway's edge changed, so the request fails closed with a generic `500` and an `error` log line, instead of falling back to a value the client could choose. In dev it's the socket peer. The sessions list and every limit use the same dependency.
+- **The limits** (moving windows, numbers in `app/core/constants.py`):
+
+  | Endpoint | Key | Limit | Stops |
+  |---|---|---|---|
+  | login | email + IP | 5/min, 10/h, 20/day | guessing one account's password from one place (backoff, never a lock) |
+  | login | email | 50/h | guessing one account from many IPs |
+  | login | IP | 30/min | one IP spraying many emails (loose: shared IPs such as eduroam or CGNAT) |
+  | register | IP | 5/h | mass sign-ups, probing which emails are taken |
+  | refresh | IP | 60/min | one IP trying token after token (loose: one NAT, many devices) |
+  | refresh | session | 10/min | one session rotating in a loop (every rotation inserts a row) |
+
+- **Keys.** The email is stripped and lowercased exactly like the login lookup, and it's the same whether or not the account exists, so the limits don't reveal which emails are registered. IPv6 clients are keyed on their `/64` network (one home connection owns all of it); an IPv4-mapped address counts as the IPv4 inside it.
+- **Refused attempts cost nothing.** Login first *tests* every limit without counting. If any refuses, the answer is `429` with the longest wait, and no counter changes, so a burst of attempts can't push the hour and day windows full, and one IP can't fill an email's account-wide cap. Only when every limit allows it is the attempt counted (`hit()`), and every `hit()` result is checked again, because another request may have taken the last slot in between. That keeps concurrent requests from all passing on the same count, and an attempt over a limit never costs an Argon2 hash.
+- **Race losers:** test-then-hit isn't atomic, so a request that loses a race for the last slot keeps the slots its earlier hits took (the library has no undo), and its `Retry-After` may be shorter than the longest wait. Accepted: it needs concurrent requests landing in a microsecond gap, and the next retry gets the right wait.
+- **A successful login clears only the email + IP counter**, so a user's own typos don't follow them. Clearing the account-wide counter would reset a botnet's progress.
+- **Refresh** is limited per IP before the token is looked up (garbage tokens cost a slot), and per session right after the lookup, before anything is written. Failed refreshes (revoked, expired, reused) still use their slot.
+- **One generic `429` body for every limit.** `Retry-After` is sent: the numbers are in this public repo anyway, and it lets the frontend show "try again in N s".
+- **Counters live in process memory**, so the app must run as a single worker until Redis (M7). `/health` is not limited.
+- **Tested** with fresh counters per test, a time-travel library for the windows (no `sleep`), a race test that sends concurrent wrong-password logins and pauses inside the limiter to prove only 5 reach Argon2, and regression tests for two lockouts found by a security audit of the first version.
+
+## CSRF and CORS
+
+*A required custom header on every state-changing request, backed by a CORS allowlist the app validates before it boots.*
+
+- **One global check.** An app-level dependency rejects every `POST`/`PUT`/`PATCH`/`DELETE` without an `X-CSRF-Token` header (`403`). Global, so a new route can't forget it; listing the *safe* methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`) means an unknown method needs the header too (fail closed).
+- **Why a header is enough today.** An HTML form can't set a custom header, and a `fetch` that sets one must pass a CORS preflight first, which only an allowlisted origin passes. So it blocks the attack `SameSite=Strict` can't: a page on a sibling subdomain (`evil.example.com` is *same-site* as `api.example.com`). The header carries no secret; its value doesn't matter.
+- **CORS is a browser-enforced read protection**, not server-side access control: only listed frontend origins may read responses in a browser.
+- **The allowlist is the real defense, so it's checked at startup.** `CORS_ORIGINS` must hold exact origins in the form a browser sends (`scheme://host[:port]`, lowercase host, no default port, no `*` anywhere), `https` only in production. Anything else stops the app from booting instead of silently allowing (or never matching) an origin.
+- **Declared in OpenAPI** through `APIKeyHeader`, so Swagger's **Authorize** button can send it. It is not a credential.
+- **Order of checks:** a malformed JSON body gets `422` and an unknown path `404` before the CSRF check; neither runs a handler. Logged out *and* without the header gets `403`, not `401`.
+- **Tested** by a sweep that takes every state-changing route from the app's OpenAPI schema (so a new route is covered automatically) and expects `403` without the header, plus a test that a rejected "log out on all devices" leaves the sessions alive.
+- **Later (reverse proxy, one origin):** a signed token bound to the session and Fetch Metadata (`Sec-Fetch-Site`) as independent layers. Today both would depend on the same CORS setup as the header.
+
+## Accounts
+
+*Let the database decide uniqueness, hash with Argon2id, and answer the same way whether or not an account exists.*
+
+- **UUIDv7 primary keys**, generated by Postgres. Unlike auto-increment IDs, they don't reveal how many accounts exist (they do contain a creation timestamp, which is accepted).
+- **Case-insensitive uniqueness** for email and username through unique indexes on `lower(email)` and `lower(username)`. Lookups use `lower()` on both sides so they match the index (verified with `EXPLAIN`). The username is stored as typed.
+- **Let the database decide.** Register and username changes don't check "is it taken?" first (a race between two requests would pass both checks). They insert/update and translate the unique-index violation into a `409`. Unknown integrity errors are re-raised, never swallowed.
+- **Argon2id** with OWASP parameters (`t=4`, `m=9 MiB`, `p=1`). Hashing runs in a thread pool capped at 8 concurrent hashes, so a burst of logins can't exhaust the instance's memory. Hashes made with old parameters are upgraded on the next successful login.
+- **Enumeration-safe login.** Unknown email and wrong password return the same `401`, and the unknown-email path still does Argon2 work so response times are similar. A password that can't be encoded as UTF-8 (a lone surrogate such as `\ud800`) is rejected by the schema with the same `422` for every email, before any lookup. Otherwise it would crash Argon2 only for registered emails: a `500` vs `401` difference that reveals which emails exist.
+- **JWT access token** (HS256) in a `__Host-` cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`. Decoding pins the algorithm and requires `exp`, `iat`, `iss`, `aud`, `sub`, `jti` and `sid` (see [Sessions](#sessions-and-refresh-tokens)). `sub` is parsed into a UUID at that boundary, so a malformed token is a `401`, never a `500`. The cookie attributes live in one shared constant, so setting and deleting the cookie can't drift apart.
+- **Mass-assignment protection** on `PATCH /users/me`: the schema rejects unknown fields (`extra="forbid"` → `422`), only fields the client actually sent are applied (`exclude_unset`), and the repository enforces its own allowlist of updatable columns. Email and password changes are deliberately not part of this endpoint (they will need re-authentication).
+- **Public profiles hide inactive accounts.** A deactivated user gets the same `404` as a username that doesn't exist, on the profile and on block/unblock. The public schema exposes only `id`, `username`, `created_at` and the public profile fields.
+- **Validation errors (`422`)** go through our own handler and return `{"detail": [{"loc", "msg", "type"}]}`: FastAPI's default shape without the raw `input` and the `ctx` details. The default echoes each rejected value, which would send a too-short or too-long password back in plain text, and turns any `422` containing a lone surrogate into a `500`.
+
+## Profiles
+
+*Presentation data in its own table, created by the database, validated twice, and safe against invisible Unicode.*
+
+- **Separate `user_profiles` table, 1:1 with `users`.** `user_id` is both the primary key and a foreign key with `ON DELETE CASCADE`. Account data (credentials, email) and presentation data (bio, theme…) live in different tables, which keeps the `users` table small and makes it clear which data is sensitive.
+- **The database creates the profile.** An `AFTER INSERT` trigger on `users` inserts the profile row (display name = username), so every way of creating a user gets a profile, not only the code path through the API. The migration that added the table also backfilled profiles for existing users with `INSERT … WHERE NOT EXISTS`. Note: tests must build their database with Alembic, not `metadata.create_all()`, which doesn't know about the trigger.
+- **Self-heal on write, never on read.** If a profile row is ever missing, `PATCH /users/me/profile` recreates it instead of failing with a `500` the user can't fix. The insert runs in a **savepoint**, so if a concurrent request created the row first, only the savepoint rolls back; the unique violation is swallowed and the existing row is re-read. Any other database error is re-raised. `GET` requests never write: a missing profile is returned as `user_profile: null`. Safe methods must not change state (they're also the methods CSRF protection skips).
+- **Validation in two layers.** Pydantic validates and normalises the input (trimming, uppercasing the color, `\r\n`, `U+2028` and `U+2029` → `\n`, `null` → the column's default). The database enforces the same rules with `CHECK` constraints on `theme`, `accent_color` and `visibility`, as the last line of defence. The allowed themes are defined once as a `Literal` type, and the database constraint is generated from it.
+- **Unicode-safe text.** Display name, bio and pronouns reject every Unicode control and format character (category `C*`) and the Unicode line and paragraph separators (`U+2028`/`U+2029`, categories `Zl`/`Zp`), except a line break in the bio. In the bio, both separators are normalised to `\n` first, like `\r\n`. This blocks invisible characters and **right-to-left overrides** (`U+202E`), which can make a display name look like a different name (impersonation).
+- **Mass-assignment protection** works as on `PATCH /users/me`: `extra="forbid"`, `exclude_unset`, and a column allowlist in the repository. The profile has its own endpoint and schema, so a stray `username` in a profile update is a `422`, not a silent change.
+- **Eager loading by design.** The `user_profile` relationship is configured with `lazy="raise"`: an accidental lazy load (which would be an implicit, async-unsafe query) fails loudly instead of quietly running extra queries. Every user query loads the profile explicitly with `joinedload` (one query with a `LEFT OUTER JOIN`).
+- **Known limitation:** because format characters are rejected, emoji sequences joined with a zero-width joiner (`U+200D`, e.g. 👨‍👩‍👧 or 🏳️‍🌈) are rejected in display names, bios and pronouns. Single emoji like 😀 work. Allowing ZWJ only inside valid emoji sequences would need an emoji-sequence parser, so it's out of scope for now.
+
+## Posts, likes and feed
+
+*Keyset pagination, one query builder for every read, and counters the database keeps correct.*
+
+- **Keyset (cursor) pagination, not `OFFSET`.** The feed is ordered by post id (UUIDv7, so newest first) and each page asks for `id < cursor`. A new post arriving between two page loads can't shift the pages, so there are no duplicates and no skipped posts, and Postgres doesn't have to read past all the earlier rows. The query fetches `page_size + 1` rows: the extra row only tells whether another page exists. A user's posts use an index on `(user_id, id)` (checked with `EXPLAIN`).
+- **One query builder for every post read.** The feed, a user's posts, a single post and the response after a write all use the same select, so a post looks the same everywhere and the block and visibility rules can't be forgotten in one place. Columns are selected explicitly with real joins (no `joinedload` aliases), and the author's display name falls back to the username with `COALESCE`.
+- **Idempotent likes.** A like is a row in `post_likes` with the composite primary key `(post_id, user_id)`, inserted with `ON CONFLICT DO NOTHING`: liking twice is harmless and can't fail with a race. Like/unlike use `PUT`/`DELETE`, the idempotent HTTP methods.
+- **`like_count` is kept by the database.** `AFTER INSERT` / `AFTER DELETE` triggers on `post_likes` update the counter, so every way of adding or removing a like (including cascades when a user or post is deleted) keeps it right, and a `CHECK (like_count >= 0)` guards it. Reading a viral post's count stays a single column read instead of a `COUNT(*)`.
+- **`is_liked`** is a correlated `EXISTS` per post for the current viewer (always `false` when logged out), served by the primary key index.
+- **Ownership checks in the service.** Editing or deleting someone else's post is a `403` if you can see it, and a `404` if it's hidden from you (blocked either way, visibility, or an inactive author), so the status code doesn't reveal that the post exists. Post schemas use `extra="forbid"` and the repository has a column allowlist, so `user_id` or `like_count` can't be changed through `PATCH` (mass assignment).
+- **Descriptions** follow the same text rules as profiles: trimmed, 1–256 characters, line breaks allowed (`\r\n`, `U+2028` and `U+2029` stored as `\n`), control and format characters rejected.
+- **Reserved usernames** (route words like `settings` or `block`, and impersonation names like `admin` or `support`) are rejected case-insensitively on register *and* on username change.
+
+## Blocking and visibility
+
+*Blocks and visibility are part of the SQL query, and the status code never confirms that something hidden exists.*
+
+- **A block hides both directions.** If either user has blocked the other, they can't see each other's profile, posts or likes, and get the same `404` as for something that doesn't exist. The rule is a `NOT EXISTS` against `user_blocks` inside the SQL query, not a filter in Python after `LIMIT`: filtering afterwards would return short or empty pages and end pagination early.
+- **Can't see it → `404`; can see it but can't change it → `403`.** Editing or deleting a post you can't see is a `404` too, so the response doesn't confirm that a hidden post exists.
+- **Silent blocks.** Blocking someone who has already blocked you still returns `204`. A `404` or `409` would tell them "this person blocked you". Each block row belongs to its blocker, so unblocking only removes your own block.
+- **Blocking removes likes** between the two users in both directions, in one set-based `DELETE` (the counter triggers adjust `like_count`). The block and the delete run in one transaction.
+- **Self-blocks** are rejected in the service (`400`) and by a `CHECK (blocker_id <> blocked_id)` constraint in the database.
+- **Posts visibility** (`everybody` (default) / `logged-in` / `nobody`) is a profile setting that applies to all of a user's posts. Logged-out viewers only see `everybody`. Authors always see their own posts. The profile itself stays public. Set it with `PATCH /v1/users/me/profile` (`{"visibility": "nobody"}`). Only you see your setting (in `/users/me`). Sending `null` is a `422` rather than a reset to the default: a buggy client must never silently make hidden posts public (fail closed).
+
+## Database and lifecycle
+
+*The app owns its engine, fails fast on a bad database, and never logs SQL parameters.*
+
+- **Engine lifecycle in the lifespan.** The engine and session factory are created when the app starts and disposed when it shuts down (closing pooled connections cleanly). They live on `app.state`, owned by the app instance rather than a module global, and requests reach them through the `get_db_session` dependency.
+- **Fail fast.** On startup the app opens a connection and runs `SELECT 1`. A wrong URL or password crashes the boot, so a broken deploy fails its health check and the platform keeps the previous version running.
+- **TLS with full verification.** Connections to Neon use `ssl.create_default_context()`, which checks the certificate chain *and* the hostname (equivalent to `sslmode=verify-full`), protecting against man-in-the-middle attacks. Alembic's `env.py` uses the same TLS setup.
+- **`pool_pre_ping`.** Neon scales to zero and closes idle connections. Pre-ping tests each pooled connection on checkout (one extra round trip) instead of failing the first request after an idle period with `connection is closed`.
+- **No SQL parameters in logs.** The engine uses `hide_parameters=True`, so bound values (emails, password hashes) appear neither in the dev echo log nor in database error messages, which would otherwise end up in the production logs whenever an error isn't handled.
+- **Session per request.** `get_db_session` commits on success, rolls back on any exception (and re-raises), and always returns the connection to the pool.

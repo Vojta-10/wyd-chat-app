@@ -26,7 +26,7 @@ Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock
 
 ## Stack and versions
 
-Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser; dev: pytest, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
+Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser, email-validator, limits; dev: pytest, pytest-asyncio, pytest-cov, httpx, time-machine, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
 
 **Just-in-time tooling:** add a package in the milestone where it's first needed (the "Added in" column), not up front. Each tool should solve a problem the user can already feel.
 
@@ -46,6 +46,8 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 ## Architecture: organized by technical layer
 
 `app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), `app/middleware/` (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
+
+**Docs layout (decided 2026-12-16):** `README.md` is the compact front page (pitch, try it, highlights, architecture diagram, quick start, status, top 5 gaps). The depth lives in `docs/`: `api.md` (endpoints, request rules, profile fields), `design.md` (design notes, one section per area), `security.md` (threats → defences → tests, plus the full known-gaps table), `development.md` (setup, tests, configuration, layout) and `deployment.md`. New design notes go into `design.md`, not the README. Docs describe the current state; dated history belongs in commits and specs.
 
 **Layer rules** (Claude points out violations in reviews):
 - Dependency direction: `routes → services → repositories → models`. Never the other way round.
@@ -91,7 +93,7 @@ Security comes in layers that follow the milestones:
 - **Baseline: always, from the first route.** It needs no setup, just correct code: Argon2id, enumeration-safe auth, Pydantic validation with length limits, response schemas, authorization checks in services, ORM-only queries, secrets only in env vars, CORS allowlist, and secure cookie flags.
 - **Hardening: in H1 and later milestones.** Refresh rotation, CSRF, rate limiting, headers, tests, scanners.
 
-The README keeps a **"Known security gaps"** list. Being honest about what isn't done yet is itself a good portfolio signal. Claude flags a missing later-milestone item only if it's actively dangerous in the current code.
+`docs/security.md` keeps the full **"Known security gaps"** list (the README shows the top 5). Being honest about what isn't done yet is itself a good portfolio signal. Claude flags a missing later-milestone item only if it's actively dangerous in the current code.
 
 **Passwords [M1; HIBP check in H1]**
 - Argon2id with OWASP-recommended parameters; rehash on login when the parameters change.
@@ -119,7 +121,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 - **Lifetimes:** a **30-day absolute cap** fixed at login (a sliding-only lifetime would let a thief who keeps rotating stay in forever) **plus a sliding idle timeout of 7 days** (`SESSION_IDLE_TIMEOUT`; every `/refresh` moves `slide_timeout_deadline` to now + 7 days). Either one ending → log in again.
 - **Revocation triggers:** logout (this session), "log out all devices" (all of the user's sessions), revoking one device from the **sessions list**, password change (all sessions; **deferred to M5**, see the H1 list), and reuse detection (automatic).
 - **Sessions list** (built 2026-12-10): `GET /v1/sessions/` lists the user's live sessions (not revoked, neither deadline passed), newest `last_used_at` first, with `current` marking the one making the request. `DELETE /v1/sessions/{session_id}` revokes one (`204`); a session that doesn't exist, isn't yours or is already revoked is the same `404` (ownership is in the `UPDATE`'s `WHERE`, and an existing `revoked_at` is never overwritten). Revoking your current session is allowed; its cookies aren't cleared, but the `sid` check rejects it on the next request (kept on purpose, decided 2026-12-10: the next request's `401` is enough, and `/logout` is the endpoint for "log me out here"). A session that has expired but was never revoked is revoked too and gets `204` (decided 2026-12-10: it's the user's own session, and marking it revoked is harmless). The device is a server-side string from `ua-parser` ("Chrome on Mac OS X", "curl", "Unknown device"); the raw user agent isn't returned. One line per device lets a user spot one they don't know and revoke only that one. `user_agent` and `ip` are for display and audit only, never for enforcement. Revoking on an IP change would log out every phone that switches from Wi-Fi to mobile data, and today the client controls the IP the server sees anyway (the XFF issue).
-- **Cleanup (job in M6/M7; README known gap until then):** a *replaced* row must stay until its session's deadlines (`absolute_expiry` / `slide_timeout_deadline`) have passed; there's no per-token expiry. If it's deleted earlier, a reused stolen token looks "unknown" instead of "reused", the family isn't revoked, and the thief keeps the newer token. Rows of *revoked* or expired sessions can go. For a very large table, look at time-based partitioning in Postgres (M7).
+- **Cleanup (job in M6/M7; a known gap in `docs/security.md` until then):** a *replaced* row must stay until its session's deadlines (`absolute_expiry` / `slide_timeout_deadline`) have passed; there's no per-token expiry. If it's deleted earlier, a reused stolen token looks "unknown" instead of "reused", the family isn't revoked, and the thief keeps the newer token. Rows of *revoked* or expired sessions can go. For a very large table, look at time-based partitioning in Postgres (M7).
 
 **Cookies, CSRF, CORS [cookies + CORS from M0/M1; CSRF in H1; CORS credentials in F1]**
 - Cookies: `Secure`, `HttpOnly`, `SameSite=Lax`/`Strict`, never a `Domain` attribute (host-only; tests assert `domain == ""`).
@@ -136,7 +138,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 - Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
   - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a single host address becomes `NULL`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it). Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected.
-  - *Measured 2026-12-12* (temporary logging probe on production): Railway's edge overwrites a client-sent `X-Real-IP` and replaces a client-sent `X-Forwarded-For` with `<real IP>, <Railway hop>`, with the header sent twice and over HTTP/1.1 too. On 2026-11-14 a fake `X-Forwarded-For` still got through, so Railway's undocumented `X-Forwarded-For` handling has changed at least once. Details in README → Deployment.
+  - *Measured 2026-12-12* (temporary logging probe on production): Railway's edge overwrites a client-sent `X-Real-IP` and replaces a client-sent `X-Forwarded-For` with `<real IP>, <Railway hop>`, with the header sent twice and over HTTP/1.1 too. On 2026-11-14 a fake `X-Forwarded-For` still got through, so Railway's undocumented `X-Forwarded-For` handling has changed at least once. Details in `docs/deployment.md`.
   - *Decided 2026-12-12, built 2026-12-15:* `get_valid_client_ip` reads `X-Real-IP`, the only client-IP header Railway documents (a contract, not an observation). In production the header is required: missing, or not a single host address → a generic `500` and one `error` log line (fail closed, no silent fallback to a spoofable source). In dev the header is ignored and the IP is `request.client.host`, so storing `NULL` for a bad IP now only happens in dev. It's the single source of the client IP for every feature (sessions list, rate limits). `--forwarded-allow-ips="*"` stays, because uvicorn still needs `X-Forwarded-Proto` for correct `https` redirects.
 - Disable `/docs` in production once the frontend exists (F1). Until then the live docs *are* the demo.
 - Errors: never send stack traces or internal details to the client. Use consistent error response shapes (baseline).
@@ -203,7 +205,7 @@ Principles:
 **Definition of done for every milestone:**
 1. All feature branches are merged into `main` via PRs.
 2. It's deployed, and smoke-tested on the live URL.
-3. The README is updated: what's live, how to try it, and the known security gaps.
+3. The README and `docs/` are updated: what's live, how to try it, the design notes, and the known security gaps.
 4. Claude has reviewed it against the security items tagged for this milestone or earlier.
 5. `version` in `pyproject.toml` bumped to match (then `uv lock`), a git tag `vX.Y.0`, and a GitHub Release with short notes. This teaches semantic versioning.
 
@@ -219,7 +221,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ a sessions list (+ revoking one session) and "log out all devices"
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
    - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
-   - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
+   - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (known gaps in `docs/security.md`).
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
    - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
    - per-user limits on posts and likes, per-IP limits on public reads, maybe a global baseline ← **next** (second rate-limits branch)
@@ -227,7 +229,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.
-- **Done when:** CI is green, the security regression tests exist, and the "Known security gaps" list in the README has shrunk.
+- **Done when:** CI is green, the security regression tests exist, and the "Known security gaps" list in `docs/security.md` has shrunk.
 
 ### F1: Frontend foundation → `v0.4.0` (demo: a real UI)
 - **Build:** start `wyd-frontend/` (React + Vite + TS; write its own CLAUDE.md first) with login/register, profile, feed, posting, and likes. It calls the API with `credentials: "include"` and sends the CSRF header. Deploy it as a static site.

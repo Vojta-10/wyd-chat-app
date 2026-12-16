@@ -1,0 +1,80 @@
+# Development
+
+Setup, tests, configuration and the code layout.
+
+## Project structure
+
+Organized by technical layer. Dependencies point one way only: `routes → services → repositories → models`.
+
+```
+wyd-backend/
+├── app/
+│   ├── main.py            # FastAPI app, lifespan, CORS, exception handlers, routers
+│   ├── dependencies.py    # get_db_session, get_current_user, current session id, client IP (format-checked), the global CSRF check, typed Annotated deps
+│   ├── core/              # config (settings), constants (cookie options, CSRF header name),
+│   │                      # exceptions (domain errors + HTTP handlers), security (Argon2, JWT, refresh token hashing)
+│   ├── db/                # base (DeclarativeBase + naming convention), engine (lifecycle)
+│   ├── models/            # SQLAlchemy ORM models
+│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
+│   ├── repositories/      # DB queries only
+│   ├── services/          # business rules; raise domain exceptions, know nothing about HTTP
+│   ├── routes/v1/         # thin HTTP routers: parse → call service → return a schema
+│   ├── utils/             # DB error → domain error translation, shared validators, rate-limit keys and helper
+│   └── scripts/           # dev tools (print_ddl: show the DDL the models generate)
+├── alembic/               # migrations (async env.py)
+├── tests/                 # pytest suite: auth/, users/, posts/, repositories/, db/, plus app-wide tests (CSRF, config, dependencies, client IP, rate limits)
+├── docs/                  # these docs
+├── compose.yaml           # Postgres for the tests
+├── example.env            # every setting with dummy values (committed)
+├── .env                   # real values (gitignored, never committed)
+├── pyproject.toml
+└── uv.lock
+```
+
+## Running locally
+
+Prerequisites: Python 3.14, uv, and a Neon project with a **`dev` branch** (local development never touches the production branch).
+
+```bash
+cd wyd-backend
+uv sync                      # install exact versions from uv.lock
+cp example.env .env          # then fill in real values (see below)
+uv run alembic upgrade head  # create/upgrade the tables on your dev branch
+uv run fastapi dev           # dev server with auto-reload on http://127.0.0.1:8000
+```
+
+The entrypoint (`app.main:app`) is configured in `pyproject.toml` under `[tool.fastapi]`.
+
+New migration: `uv run alembic revision --autogenerate -m "describe the change"`, then **read the generated file** before applying it.
+
+## Tests
+
+The tests run against a local Postgres in Docker, never against Neon.
+
+```bash
+docker compose up -d   # Postgres 18 on 127.0.0.1:5433, database db_testing (password from DB_PASSWORD in .env)
+uv run pytest
+```
+
+`TEST_DATABASE_URL` in `.env` must point at `db_testing` on localhost; `tests/conftest.py` refuses to start otherwise, so a typo can't wipe a real database. The schema is built with Alembic (the triggers don't exist in `create_all`), and each test runs in a transaction that is rolled back.
+
+Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks and strict mypy (the same hooks run on every commit).
+
+## Configuration
+
+All settings come from environment variables (or `.env` locally). Missing or invalid values make the app **fail at startup** instead of misbehaving later.
+
+| Variable | Example | Purpose |
+|---|---|---|
+| `DATABASE_URL_POOLING` | `postgresql+asyncpg://user:pass@ep-xxx-pooler.region.aws.neon.tech/db` | Neon **pooled** connection string, used by the app |
+| `DATABASE_URL_NO_POOLING` | `postgresql+asyncpg://user:pass@ep-xxx.region.aws.neon.tech/db` | Neon **direct** connection string, used by Alembic (PgBouncer's transaction mode breaks migrations) |
+| `ENVIRONMENT` | `dev` or `prod` | Required, no default. `dev` enables SQL echo logging (statements only, parameters hidden). `prod` takes the client IP from the required `X-Real-IP` header (missing or invalid → `500`); `dev` uses the socket peer and ignores the header |
+| `CORS_ORIGINS` | `["http://localhost:5173"]` | JSON list of allowed browser origins (the frontend). Checked at startup, and the app won't boot otherwise: each entry exactly `scheme://host[:port]` as a browser sends it (lowercase host, no default port, no path or trailing slash), no `*`, `http` only when `ENVIRONMENT=dev`. May be empty |
+| `JWT_SECRET` | output of `python -c "import secrets; print(secrets.token_urlsafe(32))"` | HS256 signing key, at least 43 characters. Different per environment |
+| `JWT_ACCESS_TOKEN_LIFETIME` | `15` | Access token lifetime in **minutes** (5–15). It is also the longest a stolen access token stays usable if the per-request session check were ever skipped |
+| `REFRESH_TOKEN_GRACE_WINDOW` | `5` | Seconds (3–30) during which an already-rotated refresh token gets a plain `401` instead of revoking the session, so two tabs refreshing at once don't log the user out |
+| `TLS` | `true` | Optional, default `true`. Verified TLS to the database. Only the tests turn it off (local Docker Postgres) |
+| `TEST_DATABASE_URL` | `postgresql+asyncpg://tests:<DB_PASSWORD>@localhost:5433/db_testing` | Tests only: the local Docker database |
+| `DB_PASSWORD` | any local password | Tests only: read by `compose.yaml` for the test Postgres |
+
+Do not put `?sslmode=...` in the URLs: asyncpg doesn't understand libpq query parameters. TLS is configured in code (see [design](design.md#database-and-lifecycle)).
