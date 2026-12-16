@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from ipaddress import IPv4Address, IPv6Address, ip_address
@@ -9,7 +10,7 @@ from pytest import MonkeyPatch, mark
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.constants import (
     ACCESS_COOKIE_NAME,
     DUMMY_HASH_PASSWORD,
@@ -454,10 +455,13 @@ async def test_auth_login_already_revoked_previous_session_keeps_revoked_at(
 )
 async def test_auth_login_ip(
     create_client: ClientFactory,
+    override_settings: Callable[..., Settings],
     session: AsyncSession,
     client_host: str,
     expected_ip: IPv4Address | IPv6Address | None,
 ) -> None:
+    # IP4: in dev the client IP is the socket peer, format-checked
+    override_settings(ENVIRONMENT="dev")
     client = create_client(client_host=client_host)
     register = await client.post(
         "/v1/auth/register",

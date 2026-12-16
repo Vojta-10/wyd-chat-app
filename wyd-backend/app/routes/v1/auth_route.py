@@ -9,7 +9,15 @@ from app.core.constants import (
     REFRESH_COOKIE_OPTIONS,
     SESSION_ABSOLUTE_LIFETIME,
 )
-from app.dependencies import GetCurrentUserDep, GetIpDep, GetSettingsDep, SessionDep
+from app.dependencies import (
+    GetCurrentUserDep,
+    GetIpDep,
+    GetSettingsDep,
+    LoginRatelimitDep,
+    RefreshRatelimitDep,
+    RegisterRatelimitDep,
+    SessionDep,
+)
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserPublic, UserSummary
 from app.services.auth import (
@@ -28,7 +36,9 @@ auth_router = APIRouter(tags=["auth"])
     status_code=status.HTTP_201_CREATED,
     response_model=UserSummary,
 )
-async def register(session: SessionDep, payload: UserCreate) -> User:
+async def register(
+    session: SessionDep, payload: UserCreate, _: RegisterRatelimitDep
+) -> User:
     return await register_account(session, payload)
 
 
@@ -40,11 +50,13 @@ async def login(
     payload: UserLogin,
     settings: GetSettingsDep,
     ip: GetIpDep,
+    _: LoginRatelimitDep,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> User:
     user_agent = request.headers.get("User-Agent")
     user, access_token, refresh_token = await login_account(
         session,
+        request.app.state.rate_limiter,
         payload,
         settings.JWT_ACCESS_TOKEN_LIFETIME,
         settings.JWT_SECRET,
@@ -71,12 +83,16 @@ async def login(
 
 @auth_router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
 async def refresh(
+    request: Request,
     response: Response,
     session: SessionDep,
     settings: GetSettingsDep,
+    _: RefreshRatelimitDep,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> None:
-    tokens = await refresh_token_service(session, refresh_token, settings)
+    tokens = await refresh_token_service(
+        request.app.state.rate_limiter, session, refresh_token, settings
+    )
     expiry, refresh_tok, access_tok, now = tokens
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,

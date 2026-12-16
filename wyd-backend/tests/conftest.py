@@ -1,6 +1,7 @@
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import dotenv
@@ -8,10 +9,12 @@ import pytest
 from alembic.command import upgrade
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from limits.aio.storage import MemoryStorage
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.schemas.post import PostPublic
 from tests.helpers import (
     CSRF_HEADERS,
@@ -81,6 +84,31 @@ async def session_factory() -> AsyncGenerator[SessionFactory]:
         delattr(app.state, "session_factory")
 
 
+# Only for concurrent tests, that do not commit!!!
+@pytest.fixture(name="concurrent_session_factory")
+async def concurrent_session_factory(
+    session_factory: SessionFactory,
+) -> AsyncGenerator[SessionFactory]:
+    from app.main import app
+
+    engine = create_async_engine(
+        get_settings().DATABASE_URL_POOLING.get_secret_value(),
+    )
+
+    conc_session_factory = async_sessionmaker(
+        bind=engine,
+        expire_on_commit=False,
+    )
+
+    app.state.session_factory = conc_session_factory
+
+    try:
+        yield conc_session_factory
+    finally:
+        await engine.dispose()
+        app.state.session_factory = session_factory
+
+
 @pytest.fixture(name="session")
 async def session_fixture(
     session_factory: SessionFactory,
@@ -121,9 +149,25 @@ async def login_user_fixture(
     return _login_user
 
 
+@pytest.fixture()
+def rate_limiter() -> Generator[MovingWindowRateLimiter]:
+    # Fresh counters for every test, so one test's attempts can never push
+    # another over a limit. Mirrors session_factory: the app reads it from
+    # app.state, so the test swaps it there.
+    from app.main import app
+
+    limiter = MovingWindowRateLimiter(MemoryStorage())
+    app.state.rate_limiter = limiter
+    try:
+        yield limiter
+    finally:
+        delattr(app.state, "rate_limiter")
+
+
 @pytest.fixture(name="create_client")
 async def client_factory_fixture(
     session_factory: SessionFactory,  # Needs the app.state to be set.
+    rate_limiter: MovingWindowRateLimiter,  # Same: fresh counters per test.
 ) -> AsyncGenerator[ClientFactory]:
     from app.main import app
 
@@ -163,3 +207,17 @@ async def create_post_factory() -> PostFactory:
         return PostPublic.model_validate(post)
 
     return _create_post
+
+
+@pytest.fixture
+def override_settings() -> Generator[Callable[..., Settings]]:
+    from app.main import app
+
+    def _override(**updates: Any) -> Settings:
+        base = get_settings()
+        copied = base.model_copy(update=updates)
+        app.dependency_overrides[get_settings] = lambda: copied
+        return copied
+
+    yield _override
+    app.dependency_overrides.clear()

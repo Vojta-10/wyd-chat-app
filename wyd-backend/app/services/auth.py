@@ -1,12 +1,15 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from limits.aio.strategies import MovingWindowRateLimiter
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.constants import (
     DUMMY_HASH_PASSWORD,
+    LOGIN_EMAIL_IP_LIMITS,
+    REFRESH_SESSION_LIMIT,
     SESSION_ABSOLUTE_LIFETIME,
     SESSION_IDLE_TIMEOUT,
     USER_AGENT_MAX_LENGTH,
@@ -46,6 +49,8 @@ from app.repositories.user import (
     update_user_hash,
 )
 from app.schemas.user import UserCreate, UserLogin
+from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
+from app.utils.rate_limit_keys import email_identifier, ip_identifier
 
 
 async def register_account(session: AsyncSession, payload: UserCreate) -> User:
@@ -60,6 +65,7 @@ async def register_account(session: AsyncSession, payload: UserCreate) -> User:
 
 async def login_account(
     session: AsyncSession,
+    rate_limiter: MovingWindowRateLimiter,
     payload: UserLogin,
     jwt_token_lifetime: int,
     jwt_secret: SecretStr,
@@ -103,6 +109,12 @@ async def login_account(
         now + SESSION_IDLE_TIMEOUT,
         now + SESSION_ABSOLUTE_LIFETIME,
     )
+
+    for limit in LOGIN_EMAIL_IP_LIMITS:
+        await rate_limiter.clear(
+            limit, email_identifier(payload.email), ip_identifier(ip)
+        )
+
     raw_refresh_token = create_refresh_token()
     hashed_token = hash_refresh_token(raw_refresh_token)
     await insert_new_refresh_token(session, session_id, hashed_token)
@@ -136,7 +148,10 @@ async def get_user_session_id_from_access_token(
 
 
 async def refresh_token_service(
-    session: AsyncSession, refresh_token: str | None, settings: Settings
+    rate_limiter: MovingWindowRateLimiter,
+    session: AsyncSession,
+    refresh_token: str | None,
+    settings: Settings,
 ) -> tuple[datetime, str, str, datetime]:
     if refresh_token is None:
         raise InvalidToken()
@@ -145,6 +160,12 @@ async def refresh_token_service(
     if row is None:
         raise InvalidToken()
     replaced_at, token_session = row
+
+    session_identifier = str(token_session.family_id)
+    await rate_limit_hit_raise_if_too_many(
+        rate_limiter, REFRESH_SESSION_LIMIT, session_identifier
+    )
+
     user_id = token_session.user_id
     user = await get_user_by_id(session, user_id)
     if user is None or not user.is_active:

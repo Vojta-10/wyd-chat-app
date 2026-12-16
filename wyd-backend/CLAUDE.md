@@ -22,30 +22,16 @@ uv run pip-audit                                   # known-vulnerable dependenci
 uv run bandit -r app                               # static security analysis (ruff's `S` rules already cover most of it)
 ```
 
-Entrypoint: `[tool.fastapi] entrypoint = "app.main:app"` in `pyproject.toml`, so `uv run fastapi dev` / `fastapi run` need no path.
-
 Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock` by hand.
 
 ## Stack and versions
 
-Installed packages show the version locked in `uv.lock` (as of 2026-12-10). Planned packages show the latest on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
+Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser; dev: pytest, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
 
 **Just-in-time tooling:** add a package in the milestone where it's first needed (the "Added in" column), not up front. Each tool should solve a problem the user can already feel.
 
 | Purpose | Package | Version | Added in |
 |---|---|---|---|
-| Runtime | Python | 3.14 | M0 |
-| Web framework | `fastapi[standard]` (starlette 1.10, uvicorn 0.54, websockets 17.3) | 0.162.0 | M0 |
-| Validation / settings | `pydantic` / `pydantic-settings` / `email-validator` | 2.14.1 / 2.16.1 / 2.3.0 | M0 / M0 / M1 |
-| ORM / migrations | `sqlalchemy[asyncio]` / `alembic` | 2.1.6 / 1.20.1 | M0 / M1 |
-| DB driver | `asyncpg` | 0.32.0 | M0 |
-| Password hashing | `argon2-cffi` (Argon2id) | 25.1.0 | M1 |
-| JWT | `pyjwt` (HS256 needs no `[crypto]` extra) | 2.15.1 | M1 |
-| User-agent parsing (sessions list device name) | `ua-parser[regex]` | 1.0.2 | H1 |
-| Rate limiting | `limits` (in-memory now, Redis in M7) *(planned)* | 5.8.0 | H1 |
-| Dev: tests | `pytest` / `pytest-asyncio` / `pytest-cov` / `httpx`, against Postgres 18.7 from `compose.yaml` | 9.2.0 / 1.5.0 / 7.1.0 / 0.28.1 | H1 |
-| Dev: quality | `ruff` / `mypy` (strict) | 0.17.6 / 2.4.1 | H1 |
-| Dev: hooks | `pre-commit` (ruff, ruff-format, gitleaks 8.30.1, mypy; config in the repo root) | 4.7.0 | H1 |
 | Dev: security | `bandit` / `pip-audit` *(planned, H1 step 4: CI)* | 1.9.4 / 2.10.1 | H1 |
 | Object storage (Cloudflare R2, S3 API) | `aioboto3` | 15.5.0 | M4 |
 | Image processing | `pillow` | 13.0.0 | M4 |
@@ -59,32 +45,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-```
-wyd-backend/
-├── app/
-│   ├── main.py            # module-level `app`, lifespan, CORS, exception handlers, router registration
-│   ├── dependencies.py    # get_db_session, get_current_user(_optional), current session id, client IP (get_valid_client_ip), typed Annotated deps
-│   │                      # csrf_custom_header_validation (app-level, CSRF); (planned: rate-limit deps)
-│   ├── core/              # config.py (pydantic-settings, SecretStr), security.py (Argon2, JWT, refresh token hashing),
-│   │                      # exceptions.py (domain errors + handlers), constants.py (cookie names/options, lifetimes, CSRF header name)
-│   │                      # (planned: logging.py in M6)
-│   ├── db/                # engine.py (engine + async_sessionmaker, created in the lifespan), base.py (DeclarativeBase + naming convention)
-│   ├── models/            # SQLAlchemy ORM models, one file per table (user.py, session.py, refresh_token.py, post.py…)
-│   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
-│   ├── repositories/      # DB queries only, no business rules
-│   ├── services/          # business logic + authorization checks; calls repositories
-│   ├── routes/v1/         # thin HTTP routers: parse → call service → return schema (auth, users, posts, sessions)
-│   ├── utils/             # DB error → domain error translation, shared validators
-│   ├── scripts/           # dev tools (print_ddl)
-│   ├── websockets/        # (planned, M3) connection manager, event envelope schemas, WS router, event handlers
-│   └── middleware/        # (planned, H1) security headers, request ID, body size limit
-├── alembic/ + alembic.ini
-├── tests/                 # conftest.py, helpers.py; auth/, users/, posts/, repositories/, db/; app-wide test_csrf, test_config, test_dependencies, test_main
-├── compose.yaml           # Postgres for tests
-├── example.env            # every setting with dummy values, committed
-├── .env                   # real secrets, NEVER committed
-└── pyproject.toml
-```
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), `app/middleware/` (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Layer rules** (Claude points out violations in reviews):
 - Dependency direction: `routes → services → repositories → models`. Never the other way round.
@@ -174,7 +135,9 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 **HTTP hardening [H1]**
 - Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
-  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a single host address becomes `NULL`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it). Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected. Still open for the rate-limits step: *which* `X-Forwarded-For` entry to trust (today the leftmost, client-controlled one). Reading the raw header ourselves is a candidate then, because of the trust decision.
+  - Built 2026-12-11: `get_valid_client_ip` (dependency) takes uvicorn's `request.client.host` and only checks its *format* with `ipaddress`; anything that isn't a single host address becomes `NULL`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it). Decided: the IP is display-only, so a bad one is stored as `NULL`, not rejected.
+  - *Measured 2026-12-12* (temporary logging probe on production): Railway's edge overwrites a client-sent `X-Real-IP` and replaces a client-sent `X-Forwarded-For` with `<real IP>, <Railway hop>`, with the header sent twice and over HTTP/1.1 too. On 2026-11-14 a fake `X-Forwarded-For` still got through, so Railway's undocumented `X-Forwarded-For` handling has changed at least once. Details in README → Deployment.
+  - *Decided 2026-12-12, built 2026-12-15:* `get_valid_client_ip` reads `X-Real-IP`, the only client-IP header Railway documents (a contract, not an observation). In production the header is required: missing, or not a single host address → a generic `500` and one `error` log line (fail closed, no silent fallback to a spoofable source). In dev the header is ignored and the IP is `request.client.host`, so storing `NULL` for a bad IP now only happens in dev. It's the single source of the client IP for every feature (sessions list, rate limits). `--forwarded-allow-ips="*"` stays, because uvicorn still needs `X-Forwarded-Proto` for correct `https` redirects.
 - Disable `/docs` in production once the frontend exists (F1). Until then the live docs *are* the demo.
 - Errors: never send stack traces or internal details to the client. Use consistent error response shapes (baseline).
   - Built 2026-12-11: our own `RequestValidationError` handler returns `{"detail": [{loc, msg, type}]}` and never the raw `input` (the default echoed passwords and crashed on lone surrogates).
@@ -188,6 +151,21 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
 
 **Rate limiting and abuse [H1; per-connection limits in M3]**
 - Login, register, refresh and 2FA: limit per IP **and** per account, with progressive backoff or temporary lockout.
+  - *Design decided 2026-12-12, built 2026-12-15/16 (branch `feat/rate-limits`). Numbers in `core/constants.py`: login email+IP 5/min + 10/h + 20/day, email 50/h, IP 30/min; register IP 5/h; refresh IP 60/min, session 10/min. Moving window, in-memory storage on `app.state`:*
+    - **Login gets three limits:** email+IP (strict, escalating backoff made from stacked windows, e.g. per minute + per hour + per day), email alone (loose cap, stops one account being guessed from many IPs), and IP alone (loose cap, stops spraying from one source; loose because of shared IPs such as CGNAT). Distributed spraying from many IPs is left to the HIBP check.
+    - **Backoff, never a hard lock:** a lock would let anyone who knows an email lock its owner out, and OWASP's escape route (log in via password reset) doesn't exist until M5.
+    - **The key is the email normalized like the login lookup:** stripped and fully lowercased (`EmailStr` lowercases only the domain; the lookup uses `func.lower`). It's the same whether or not the account exists, so the limits keep login enumeration-safe.
+    - **Test every limit, then count, before Argon2** (changed 2026-12-16 after the feature-end audit): login first `test()`s every limit without counting. If any refuses: `429` with the longest wait among the refusing limits, and **no counter changes**. Only if all allow it are they `hit()`, and every `hit()` result is checked, raising on the first `False`. Why: the first version hit every limit on every attempt, so refused attempts filled the *other* limits: one IP could lock an email out for an hour from every IP, and a burst of 20 locked an email+IP pair for 24 h. Why `hit()` is still checked: test-then-hit isn't atomic (there are awaits in between), so a concurrent request can take the last slot; `hit()` checks and takes the slot in one step and stays the authority. A race loser's earlier hits stay used (`limits` has no undo; `cost=-1` is a silent no-op), and its `Retry-After` may be shorter than the longest wait. Both accepted: it needs concurrent requests in a microsecond gap. An attempt over a limit never costs a hash. A successful login clears only the email+IP counter: clearing the account-wide one would reset a botnet's progress. An inactive account with the correct password doesn't clear it.
+    - **Keys** (`utils/rate_limit_keys.py`): IPv6 keyed on its `/64` (one home connection owns all of it), an IPv4-mapped address on the IPv4 inside, `None` (dev only) on `unknown-ip`. Each limit has its own namespace.
+    - **Where it runs:** a per-route dependency (it needs the validated email and swaps out cleanly in tests); clearing on success happens in the service after Argon2 verifies the password.
+    - **Register and refresh** are limited too. `/health` is excluded from limits and from the `X-Real-IP` requirement, because Railway's healthcheck reaches it from inside Railway.
+    - **Refresh is keyed per session**, because every successful rotation inserts a `refresh_tokens` row. The session is only known after the token lookup, so the check runs right after it, before anything is written (reuse detection's commit included). Refreshes that fail later (revoked, expired, reused) still use the slot. A `429` here skips reuse detection, so a thief holding the live token could delay it by up to a minute; accepted.
+    - **Register** is limited in a dependency, so every attempt uses a slot, including a `409` (which reveals that an email is taken) and a `422`.
+    - **Refresh is also keyed per IP** (decided 2026-12-16, built): a loose 60/min that runs before the token lookup, so garbage or missing tokens use a slot too. Loose because one device refreshes about 4 times an hour and a NAT (eduroam, CGNAT) puts many devices behind one IP. Raise it if real traffic gets near it.
+    - **The `429` response:** one generic body for every limit, never naming which limit was hit or anything about the account. It does carry `Retry-After`. Hiding the wait wouldn't protect anything, because an attacker can find it by probing and the limits are in the public repo (Kerckhoffs's principle). Showing it helps real users, and the F1 frontend can display "try again in N s".
+    - **`X-Real-IP` missing in production:** this can only happen if Railway's edge changed, because every public request passes through it and `/health` is excluded. The client gets a generic `500` that doesn't mention the header. The app logs a distinct `error`-level line, which works as an alarm that Railway's behaviour has changed.
+    - **Tests:** a fresh limiter on `app.state` per test (`rate_limiter` fixture); `time-machine` moves `time.time()` for the windows (not `monotonic`, so the event loop keeps running; Postgres's `now()` doesn't move); the race test pauses inside the limiter's `test()` so ignoring a `hit()` result turns it red.
+  - *Next branch (planned):* per-user limits on creating posts and likes, per-IP limits on public reads (feed, user posts, public profiles), and maybe a global baseline (a middleware).
 - Message send rate per WebSocket connection; post and like rate per user.
 
 **WebSockets [M3]**
@@ -229,20 +207,8 @@ Principles:
 4. Claude has reviewed it against the security items tagged for this milestone or earlier.
 5. `version` in `pyproject.toml` bumped to match (then `uv lock`), a git tag `vX.Y.0`, and a GitHub Release with short notes. This teaches semantic versioning.
 
-### M0: Walking skeleton → `v0.0.1` (aim: 1–2 evenings)
-- **Build:** move to `app/main.py`, set up pydantic-settings config + `.env` / `example.env`, an async SQLAlchemy engine to Neon, `GET /health` that runs `SELECT 1`, and CORS.
-- **Deploy:** Render or Railway (check current free tiers and WebSocket support). Auto-deploy from `main` with env vars set in the dashboard, a single uvicorn worker, and Neon branches `main` (prod) and `dev` (local).
-- **Learn:** ASGI/uvicorn, 12-factor config, the async engine/session lifecycle, Neon pooled vs. direct connections, and how the platform builds a uv project.
-- **Done when:** the public `/health` returns OK, including the DB check.
-
-### M1: Accounts → `v0.1.0` (demo: live Swagger `/docs`)
-- **Build:** `User` model + Alembic (first migration; migrations run as a pre-deploy step using the direct Neon URL), register, login, logout, `GET/PATCH /users/me`, and `GET /users/{username}`. Argon2id. An access JWT in an httpOnly cookie, and a `get_current_user` dependency. Basic profile fields: display name, bio, pronouns, accent color, theme.
-- **Learn:** Alembic autogenerate (and *reviewing* what it generates), Argon2id, JWT anatomy and validation, cookie flags, dependency injection, Create/Read/Update schemas, layering.
-- **Manual testing:** Swagger UI. (A committed `requests.http` file was planned but never added; the H1 pytest suite replaced it.)
-
-### M2: Social → `v0.2.0` (demo: live Swagger `/docs`)
-- **Build:** posts CRUD, idempotent like/unlike, a keyset-paginated feed, a user's posts, blocking, and a privacy setting for who can see posts.
-- **Learn:** relationships, N+1 queries and eager loading, keyset pagination, unique constraints and race conditions, authorization/IDOR in services, counting likes (a denormalized counter vs. `COUNT(*)`).
+### M0–M2: done
+M0 walking skeleton (`v0.0.1`), M1 accounts (`v0.1.0`) and M2 social (`v0.2.0`) are built and deployed on Railway. Migrations run as a pre-deploy step using the direct Neon URL.
 
 ### H1: Hardening and safety net → `v0.3.0` (no new features)
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:
@@ -255,7 +221,8 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ fixes for the first full security audit (2026-12-11): `sid` bound to `sub`, client IP format check, lone surrogates (login oracle + `422` handler without `input`), `Zl`/`Zp` in display text
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (README known gaps).
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
-   - rate limiting with backoff on auth endpoints, plus correct client IPs behind the proxy ← **next**
+   - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
+   - per-user limits on posts and likes, per-IP limits on public reads, maybe a global baseline ← **next** (second rate-limits branch)
    - security headers, TrustedHost, and a body size limit
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
@@ -271,6 +238,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 - **Backend:** direct conversations, messages, a WS endpoint (handshake auth + Origin check), an in-memory connection manager, persist-then-broadcast, history pagination, reconnect and resync, and per-connection rate limits. Write WS tests, including security tests.
 - **Frontend:** a chat UI.
 - **Learn:** the WebSocket protocol, event envelope design, CSWSH, asyncio concurrency, and why one worker is required for now.
+- **Known prerequisite (found by the CSRF audit, 2026-12-11):** the global CSRF dependency (`csrf_custom_header_validation`) takes `request: Request`, and app-level dependencies also run on `@app.websocket` routes, so the first WS route fails its handshake with `TypeError`. Make it accept WebSocket connections (or skip them on purpose: a browser can't set custom headers on a WS handshake, so the Origin check is the CSWSH defense there).
 
 ### M4: Groups and media → `v1.0.0` 🎉 MVP / portfolio launch
 - **Build:** group chats (create, invite, kick, leave), roles and permissions, chat customization (name, icon, theme, emoji, per-member nicknames), message edit and soft delete. The R2 media pipeline for avatars, banners, post images and chat images.
@@ -282,7 +250,7 @@ The immediate next step after `v1.0.0`, planned for mid-February to end of March
 - **Why:** WYD's auth cookie is `SameSite=Strict`. If the frontend and the API sit on different hosting domains, they're cross-site, so the browser drops the cookie and login silently breaks.
 - **Fix:** one origin. The proxy serves the React build and forwards `/api` and the WebSocket to FastAPI, so the cookie settings stay unchanged.
 - **Proxy design:** config-driven, with routes defined in YAML. Must get right: WebSocket upgrades, forwarded headers, and locking down direct access to the backend.
-- **WYD side:** trust forwarded headers only from the proxy (this replaces `--forwarded-allow-ips="*"`, which lets clients spoof their IP). Make the backend reachable only through the proxy. Re-check CORS, the WebSocket Origin check and TrustedHost for the single origin.
+- **WYD side:** trust forwarded headers only from the proxy (this replaces `--forwarded-allow-ips="*"`, which trusts every sender and leaves the client IP up to Railway's edge). The proxy then sets the client-IP header the app reads. Make the backend reachable only through the proxy. Re-check CORS, the WebSocket Origin check and TrustedHost for the single origin.
 - **Safety net until then:** Vite's dev proxy locally and a cheap custom domain for the first deploy (F1), so a proxy bug can't break a demo.
 - **Later:** it grows into project 2's API gateway: multi-service routing, JWT checks at the gate, rate limiting, request IDs and health checks.
 
@@ -306,7 +274,7 @@ Before H1, test ideas were marked with `# TODO(test): …`; all of them are now 
 - `pytest` + `pytest-asyncio`, with httpx `AsyncClient` over the ASGI transport against the Postgres from `compose.yaml` (built with Alembic, not `create_all`, because of the triggers), and a transaction rollback per test. `conftest.py` refuses to run unless `TEST_DATABASE_URL` points at `db_testing` on localhost.
 - Every endpoint gets at least a happy-path test, an **authz-negative** test (wrong user or not logged in), and a **validation-negative** test.
 - WebSocket tests *(M3)* use Starlette's `TestClient.websocket_connect`.
-- **Security regression tests are mandatory:** refresh token reuse, IDOR and missing CSRF header (unsafe-route sweep) *(exist)*; rate limit triggers *(H1)*, bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
+- **Security regression tests are mandatory:** refresh token reuse, IDOR, missing CSRF header (unsafe-route sweep) and rate limit triggers (race, backoff windows, lockout regressions) *(exist)*; bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
 - Never run tests against the Neon database.
 
 ## Teaching reminders for Claude

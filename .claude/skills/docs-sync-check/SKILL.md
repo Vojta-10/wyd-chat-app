@@ -4,6 +4,7 @@ description: Read-only audit that checks WYD's docs (CLAUDE.md and README.md fil
 argument-hint: "[full]"
 context: fork
 agent: general-purpose
+model: sonnet
 ---
 
 # Docs vs code audit
