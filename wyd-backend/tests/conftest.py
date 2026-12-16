@@ -2,7 +2,7 @@ import os
 from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import dotenv
 import pytest
@@ -11,10 +11,12 @@ from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
+from sqlalchemy import delete
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
+from app.models.user import User
 from app.schemas.post import PostPublic
 from tests.helpers import (
     CSRF_HEADERS,
@@ -84,7 +86,6 @@ async def session_factory() -> AsyncGenerator[SessionFactory]:
         delattr(app.state, "session_factory")
 
 
-# Only for concurrent tests, that do not commit!!!
 @pytest.fixture(name="concurrent_session_factory")
 async def concurrent_session_factory(
     session_factory: SessionFactory,
@@ -107,6 +108,19 @@ async def concurrent_session_factory(
     finally:
         await engine.dispose()
         app.state.session_factory = session_factory
+
+
+@pytest.fixture(name="concurrency_email")
+async def email_and_db_cleanup_after_concurrent_test(
+    concurrent_session_factory: SessionFactory,
+) -> AsyncGenerator[str]:
+    test_email = f"{uuid4()!s}@example.com"
+
+    try:
+        yield test_email
+    finally:
+        async with concurrent_session_factory.begin() as session:
+            await session.execute(delete(User).where(User.email == test_email))
 
 
 @pytest.fixture(name="session")
