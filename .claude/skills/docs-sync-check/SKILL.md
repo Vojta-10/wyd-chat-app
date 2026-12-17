@@ -81,10 +81,10 @@ A planned item is **not** an error just because it isn't implemented. It *is* an
 
 ## Output
 
-Write one report, grouped by doc file, with the most severe first (A and B, then D, C, E). For each finding give:
+Write one report, grouped by doc file, with the most severe first (A, B and S, then D, C, E). For each finding give:
 - **Doc location:** `file:line` and a short quote.
 - **Evidence:** `file:line` in the code, or "absent: searched X, Y".
-- **Category:** A–E.
+- **Category:** A–E, or S in branch mode.
 - **Fix:** what the doc should say instead, in one sentence. Describe the change; don't rewrite whole sections.
 - **Confidence:** high or medium.
 
