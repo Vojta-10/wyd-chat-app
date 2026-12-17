@@ -48,6 +48,16 @@ Claude **actively reminds** the user to:
   - Example: `feat(auth): rotate refresh tokens and detect reuse`
 - Prefer small, focused commits. One logical change per commit.
 
+## Railway and Neon: read freely, ask before anything else (hard rule, since 2026-12-17)
+
+Claude has the Railway and Neon connectors (both the plugin and the claude.ai copy of each). Production runs there, so:
+
+- **Reads without asking:** listing and describing projects, services, branches, deployments, domains, schemas, logs, metrics, database stats and audits, docs search.
+- **Everything else needs the user's explicit yes first:** any create, update, delete, deploy, redeploy, restart, variable change, migration, branch, backup/restore, cron or automation run, and the `railway-agent` tool. Before asking, Claude shows exactly what it will do: the tool, the target (project / service / branch / environment), and the full arguments (for SQL, the full statement). One yes covers that one action only.
+- **Also asked, even though they only read:** anything that returns secrets (Railway `list-variables` and `get-bucket-credentials`; Neon `get_connection_string` and `get_realtime_secret`), `presign_storage_object`, and all SQL (`run_sql`, `run_sql_transaction`, `explain_sql_statement`), because these tools can't be limited to read-only statements and the production DB holds real user data.
+
+Enforced in `.claude/settings.json`: read tools are in `permissions.allow`, everything else in `permissions.ask`. A tool that a connector adds later is in neither list, so it falls back to the normal permission prompt. The same rule still applies to it.
+
 ## Monorepo layout
 
 `wyd-backend/` (FastAPI) and, from F1, `wyd-frontend/` (not started yet). Each sub-project has its own `CLAUDE.md` with the detailed specs.
