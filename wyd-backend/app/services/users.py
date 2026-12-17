@@ -28,8 +28,7 @@ async def update_user_fields(
         return user
     username_changes = "username" in payload and payload["username"] != user.username
     await update_user(session, user, payload)
-    # After the UPDATE, so a taken name doesn't cost the day's slot (a hit can't be
-    # undone). Over the limit, the raise rolls the UPDATE back.
+    # After the UPDATE: a taken name must not cost the slot (no way to undo a hit).
     if username_changes:
         await rate_limit_hit_raise_if_too_many(
             rate_limiter, USERNAME_CHANGE_USER_LIMIT, str(user.id)

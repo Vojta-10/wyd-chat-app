@@ -100,9 +100,7 @@ async def test_auth_jwt_alg_none(
     assert response.json()["detail"] == "Invalid token"
 
 
-# Each row turns a real, existing user id and an active session id into a token
-# with exactly one defect, so the defect is the only possible reason for a
-# rejection.
+# Each row has exactly one defect, so only that can cause the rejection.
 type TokenFactory = Callable[[str, str], str]
 
 
@@ -129,8 +127,7 @@ TOKEN_DEFECTS = [
         id="expired",
     ),
     param(_forge(jwt_encoding_algorithm="none"), id="alg-none"),
-    # PyJWT warns that our 43-byte secret is short for SHA512; irrelevant here,
-    # the server must reject HS512 whatever the key
+    # PyJWT warns that our secret is short for SHA512; irrelevant here.
     param(
         _forge(jwt_encoding_algorithm="HS512"),
         id="alg-hs512",
@@ -233,11 +230,7 @@ async def test_auth_jwt_sid_belongs_to_different_user(
 
 
 async def _feed_setup(login: LoginUser) -> UserResponse:
-    """A viewer, plus a post only logged-in users may see.
-
-    If a bad token were accepted, the viewer would see that post; an anonymous
-    request doesn't. So comparing with the anonymous feed catches it.
-    """
+    """A viewer, plus a post only logged-in users may see."""
     viewer = await login(username="viewer1", email="viewer1@example.com")
     author = await login(username="author1", email="author1@example.com")
     restricted = await author.client.patch(

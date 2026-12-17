@@ -18,7 +18,6 @@ def ip_identifier(ip: str | None) -> str:
     return str(address)
 
 
-# The order is part of the key: the login limit and the clear after a successful
-# login must build it here, or they work on two different counters.
+# The order is part of the key, so the pair is only built here.
 def email_ip_identifiers(email: str, ip: str | None) -> tuple[str, str]:
     return email_identifier(email), ip_identifier(ip)

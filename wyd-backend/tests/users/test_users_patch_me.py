@@ -145,7 +145,6 @@ async def test_users_patch_short_reserved_names(
 
     response = await user.client.patch("/v1/users/me", json={"username": reserved_name})
     assert response.status_code == 422
-    # min_length=5 rejects these before the reserved-name check can run
     assert response.json()["detail"][0]["type"] == "string_too_short"
 
 

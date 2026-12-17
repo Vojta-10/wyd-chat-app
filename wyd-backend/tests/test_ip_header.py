@@ -62,9 +62,6 @@ async def test_ip_header_x_forwarded_for_alongside_x_real_ip_is_ignored(
     ]
 
 
-# IP3 (Q1, decided 2026-12-15): in prod a present X-Real-IP that isn't a single
-# host address fails closed like a missing one. Stored as NULL it would put every
-# such request into one shared per-IP bucket.
 @mark.parametrize(
     "real_ip",
     [
@@ -106,8 +103,6 @@ async def test_ip_header_invalid_x_real_ip_in_prod_500_no_new_session(
     assert sessions_count == 1
 
 
-# IP5 (Q2, decided 2026-12-15): dev ignores X-Real-IP, the socket peer is the
-# only true value when no proxy sits in front.
 async def test_ip_header_x_real_ip_in_dev_is_ignored(
     create_client: ClientFactory,
     override_settings: Callable[..., Settings],
@@ -131,8 +126,7 @@ async def test_ip_header_x_real_ip_in_dev_is_ignored(
     assert current[0]["ip"] == "130.5.5.5"
 
 
-# IP6: Railway's healthcheck reaches /health from inside Railway, without
-# X-Real-IP, so it must never depend on the client IP.
+# Railway's healthcheck calls /health without X-Real-IP.
 async def test_ip_header_health_without_x_real_ip_in_prod_200(
     create_client: ClientFactory,
     override_settings: Callable[..., Settings],

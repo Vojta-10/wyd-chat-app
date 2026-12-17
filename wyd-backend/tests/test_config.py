@@ -7,9 +7,7 @@ from app.core.config import Settings
 
 
 def _settings(environment: str, origins: list[str]) -> Settings:
-    # Everything except the two fields under test is a valid dummy value, and
-    # `_env_file=None` keeps the real .env out of it. The accepted rows below
-    # prove these values load, so a rejected row fails because of the origin.
+    # _env_file=None keeps the real .env out.
     values: dict[str, Any] = {
         "DATABASE_URL_POOLING": "postgresql+asyncpg://u:p@localhost:5433/db",
         "DATABASE_URL_NO_POOLING": "postgresql+asyncpg://u:p@localhost:5433/db",
@@ -22,8 +20,6 @@ def _settings(environment: str, origins: list[str]) -> Settings:
     return Settings(_env_file=None, **values)
 
 
-# A bad allowlist must stop the boot: the CSRF header is only as strong as the
-# list of origins allowed to pass its preflight.
 @mark.parametrize("environment", ["dev", "prod"])
 @mark.parametrize(
     "origin",
@@ -100,12 +96,9 @@ def test_cors_origins_rejects_http_in_prod() -> None:
 def test_cors_origins_accepts_exact_origin(environment: str, origin: str) -> None:
     settings = _settings(environment, [origin])
 
-    # Starlette compares origins as exact strings, so the value must stay as given.
     assert settings.CORS_ORIGINS == [origin]
 
 
-# Decided 2026-12-11: no browser frontend yet, and an empty list makes
-# Starlette allow no origin at all (fails closed).
 @mark.parametrize("environment", ["dev", "prod"])
 def test_cors_origins_accepts_empty_list(environment: str) -> None:
     settings = _settings(environment, [])

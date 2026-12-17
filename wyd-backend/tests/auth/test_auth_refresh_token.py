@@ -85,8 +85,6 @@ async def test_auth_refresh_token_cookie_attributes(
 async def test_auth_refresh_token_reuse_inside_grace_window_keeps_session(
     session: AsyncSession, login: LoginUser, create_client: ClientFactory
 ) -> None:
-    # Same arrangement as the reuse test, minus the backdating: replaced_at is
-    # "just now", so this is two tabs racing, not a stolen token.
     user = await login(username="vojta123", email="vojta123@example.com")
     old_token = user.client.cookies.get(name=REFRESH_COOKIE_NAME)
     assert old_token is not None
@@ -141,7 +139,7 @@ async def test_auth_refresh_token_missing_cookie_401(
 async def test_auth_refresh_token_unknown_token_401(
     login: LoginUser, create_client: ClientFactory
 ) -> None:
-    # A logged-in user exists, so "no rows at all" can't be why it fails.
+    # So "no rows at all" can't be why it fails.
     await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
     client.cookies.set(
@@ -154,8 +152,7 @@ async def test_auth_refresh_token_unknown_token_401(
     assert "set-cookie" not in response.headers
 
 
-# Each row kills an otherwise valid session through exactly one column. Offsets,
-# not datetimes, so now() runs per test and not once at import.
+# Offsets, not datetimes, so now() runs per test and not once at import.
 @mark.parametrize(
     "column, offset",
     [

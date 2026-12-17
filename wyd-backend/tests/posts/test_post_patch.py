@@ -40,7 +40,6 @@ async def test_patch_empty_body(post: PostType) -> None:
     created_post, user = post
     response = await user.client.patch(f"/v1/posts/{created_post.id}", json={})
     assert response.status_code == 200
-    # nothing to write: no UPDATE, so updated_at must not move either
     assert response.json() == created_post.model_dump(mode="json")
     refetched_post = await user.client.get(f"/v1/posts/{created_post.id}")
     assert refetched_post.status_code == 200
@@ -134,7 +133,7 @@ async def test_patch_post_race_author_deactivated_before_reread(
     assert response.status_code == 404
     assert response.json()["detail"] == "Post not found"
 
-    # The 404 rolled the request back: the author is active again, the edit is gone.
+    # The 404 rolled the request back, so the author is active again.
     refetch = await user.client.get(f"/v1/posts/{created_post.id}")
     assert refetch.status_code == 200
     assert refetch.json()["description"] == created_post.description

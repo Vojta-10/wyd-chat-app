@@ -16,8 +16,7 @@ from tests.helpers import TEST_PASSWORD, ClientFactory, fill
 EMAIL = "victim@example.com"
 IP = "203.0.113.7"
 OTHER_IP = "198.51.100.9"
-# Matches no route, so no dependency runs: only the middleware can answer with
-# anything other than 404.
+# No dependency runs here, so only the middleware can answer anything but 404.
 UNKNOWN_PATH = "/non-existing-path"
 
 
@@ -25,8 +24,7 @@ async def free_slots(rate_limiter: MovingWindowRateLimiter, key: str) -> int:
     return (await rate_limiter.get_window_stats(GLOBAL_IP_LIMIT, key)).remaining
 
 
-# Replaces get_settings where the middleware looks it up. override_settings can't:
-# it fills dependency_overrides, which only Depends() reads.
+# The middleware isn't a Depends(), so override_settings can't reach it.
 def set_middleware_to_prod(monkeypatch: MonkeyPatch) -> None:
     prod = get_settings().model_copy(update={"ENVIRONMENT": "prod"})
     monkeypatch.setattr("app.middleware.baseline_rate_limit.get_settings", lambda: prod)
@@ -49,8 +47,6 @@ async def test_middleware_unknown_path_gets_rate_limited(
     )
 
 
-# B1: routes and the docs are capped too, and so is a path that only starts like
-# /health. Red if the exclusion becomes a prefix match.
 @mark.parametrize("path", ["/", "/docs", "/v1/posts/", "/healthz", "/health/x"])
 async def test_middleware_over_the_limit_429_on_every_path(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter, path: str
@@ -62,8 +58,6 @@ async def test_middleware_over_the_limit_429_on_every_path(
     assert response.status_code == 429
 
 
-# Nobody can tell from the response which limit refused: the baseline's 429 is
-# the same as the one from an endpoint's own limit.
 async def test_middleware_429_is_identical_to_an_endpoint_limits_429(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -81,8 +75,7 @@ async def test_middleware_429_is_identical_to_an_endpoint_limits_429(
     assert baseline.headers == endpoint.headers
 
 
-# B2: Railway's healthcheck sends no X-Real-IP. Red if /health isn't excluded, or
-# if it is excluded only after the IP check or the hit.
+# Railway's healthcheck sends no X-Real-IP.
 async def test_middleware_health_is_never_limited_or_counted(
     create_client: ClientFactory,
     rate_limiter: MovingWindowRateLimiter,
@@ -100,9 +93,7 @@ async def test_middleware_health_is_never_limited_or_counted(
     assert (await client.get("/health")).status_code == 200
 
 
-# B3: CORS is the outer layer, so it answers preflights before the baseline counts
-# them, and it adds its headers to the baseline's 429 (without them the browser
-# hides the response from our frontend). Red if the two are added the other way.
+# CORS outermost: preflights aren't counted, and a 429 still gets CORS headers.
 async def test_middleware_cors_stays_outside_the_baseline(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -125,8 +116,6 @@ async def test_middleware_cors_stays_outside_the_baseline(
     assert limited.headers["access-control-allow-origin"] == origin
 
 
-# B4: fail closed. A fallback to the proxy's own IP would put every user behind
-# one counter. Red if the middleware isn't in prod mode or ignores the error.
 @mark.parametrize("path", [UNKNOWN_PATH, "/docs"])
 @mark.parametrize(
     "headers",
@@ -152,8 +141,6 @@ async def test_middleware_prod_without_a_valid_x_real_ip_500(
     assert IP_HEADER_NAME in errors[0].message
 
 
-# In prod every request comes from Railway's proxy, so the counter has to follow
-# the header, not the connection.
 async def test_middleware_prod_counts_x_real_ip_not_the_proxy(
     create_client: ClientFactory,
     rate_limiter: MovingWindowRateLimiter,
@@ -170,7 +157,6 @@ async def test_middleware_prod_counts_x_real_ip_not_the_proxy(
     assert other.status_code == 404
 
 
-# B5. Red if the key is a constant.
 async def test_middleware_other_ip_still_passes(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -183,8 +169,6 @@ async def test_middleware_other_ip_still_passes(
     assert other.status_code == 404
 
 
-# B6: in dev X-Real-IP is ignored, and a client without a usable IP is counted on
-# the shared "unknown-ip" key instead of failing.
 @mark.parametrize(
     ("client_host", "key"),
     [(IP, IP), ("not-an-ip", "unknown-ip")],
@@ -205,7 +189,7 @@ async def test_middleware_dev_counts_the_connection_ip(
     assert await free_slots(rate_limiter, OTHER_IP) == GLOBAL_IP_LIMIT.amount
 
 
-# One home connection owns a whole /64. Red if the raw address is the key.
+# One home connection owns a whole /64.
 async def test_middleware_ipv6_addresses_in_one_64_share_a_counter(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -218,7 +202,6 @@ async def test_middleware_ipv6_addresses_in_one_64_share_a_counter(
     assert other_64.status_code == 404
 
 
-# B7: a flood that the baseline refuses can't also use up a victim's login limits.
 async def test_middleware_refused_request_takes_no_endpoint_slot(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -238,8 +221,7 @@ async def test_middleware_refused_request_takes_no_endpoint_slot(
         assert stats.remaining == limit.amount
 
 
-# The lifespan call creates the engine and the limiter, so swallowing it would
-# stop the app from starting. The other tests never run the lifespan.
+# Swallowing lifespan would stop the app from starting.
 @mark.parametrize("scope_type", ["lifespan", "websocket"])
 async def test_middleware_passes_other_scopes_through(scope_type: str) -> None:
     seen: list[Scope] = []

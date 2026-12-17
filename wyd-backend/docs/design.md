@@ -36,6 +36,15 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
   | register | IP | 5/h | mass sign-ups, probing which emails are taken |
   | refresh | IP | 60/min | one IP trying token after token (loose: one NAT, many devices) |
   | refresh | session | 10/min | one session rotating in a loop (every rotation inserts a row) |
+  | create post | user | 5/min, 50/day | one account flooding the feed |
+  | create post | IP | 60/h | one IP rotating through many accounts |
+  | like + unlike | user | 30/min, 300/h | toggling: each round inserts and deletes a row |
+  | block + unblock | user | 10/min, 100/h | the same, and each block also deletes likes. Its own counter, so likes can never use up the budget for blocking someone |
+  | username change | user | 1/day | cycling through names to keep others from taking them |
+  | everything except `/health` | IP | 600/min | floods, including paths that match no route (a middleware, so it runs before routing) |
+
+- **Keyed on the user after login.** An IP limit on normal actions would punish everyone behind one NAT. Creating posts has both, because new accounts are cheap.
+- **A failed username change is free.** The limit counts after the `UPDATE`, so a name that's already taken doesn't cost the day's only slot. Over the limit, the request fails and the transaction rolls the change back.
 
 - **Keys.** The email is stripped and lowercased exactly like the login lookup, and it's the same whether or not the account exists, so the limits don't reveal which emails are registered. IPv6 clients are keyed on their `/64` network (one home connection owns all of it); an IPv4-mapped address counts as the IPv4 inside it.
 - **Refused attempts cost nothing.** Login first *tests* every limit without counting. If any refuses, the answer is `429` with the longest wait, and no counter changes, so a burst of attempts can't push the hour and day windows full, and one IP can't fill an email's account-wide cap. Only when every limit allows it is the attempt counted (`hit()`), and every `hit()` result is checked again, because another request may have taken the last slot in between. That keeps concurrent requests from all passing on the same count, and an attempt over a limit never costs an Argon2 hash.

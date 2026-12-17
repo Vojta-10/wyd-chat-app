@@ -23,7 +23,6 @@ async def test_auth_sessions_revoke_other_own_session(
             select(TokenSession.family_id).where(TokenSession.user_id == user.id)
         )
     ).one()
-    # a second device of the same user, with its own access token
     other_session_id = await create_token_session(session, user.id)
     other_device = create_client()
     other_device.cookies.set(
@@ -47,7 +46,6 @@ async def test_auth_sessions_revoke_other_own_session(
     sessions = await user.client.get("/v1/sessions/")
     assert [s["session_id"] for s in sessions.json()] == [str(current_session_id)]
 
-    # the revoked device is out, the device that revoked it is not
     assert (await other_device.get("/v1/users/me")).status_code == 401
     assert (await user.client.get("/v1/users/me")).status_code == 200
 
@@ -81,7 +79,6 @@ async def test_auth_sessions_revoke_already_revoked_404_keeps_revoked_at(
     assert response.status_code == 404
     assert response.json() == {"detail": "Session not found"}
 
-    # the original revoke time is evidence and must not be overwritten
     revoked_at = (
         await session.execute(
             select(TokenSession.revoked_at).where(

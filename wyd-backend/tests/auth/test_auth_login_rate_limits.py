@@ -23,12 +23,9 @@ IP = "203.0.113.7"
 WRONG_PASSWORD = "wrong-password-123"
 
 PER_MINUTE, PER_HOUR, PER_DAY = LOGIN_EMAIL_IP_LIMITS
-# A fixed, realistic start for the time-travel tests below.
 START = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 
 
-# Only the one limit is full, so the 429 can only come from it (L2-L4, L7, L8).
-# Retry-After is that limit's whole window, because every slot was taken just now.
 @mark.parametrize(
     ("limit", "identifiers"),
     [
@@ -159,7 +156,6 @@ async def test_auth_login_rate_limits_correct_password_over_limit_429_no_session
     assert no_session == 0
 
 
-# Minute and hour both full: retrying after the minute would still hit the hour.
 async def test_auth_login_rate_limits_retry_after_is_longest_wait(
     create_client: ClientFactory,
     rate_limiter: MovingWindowRateLimiter,
@@ -356,10 +352,7 @@ async def test_auth_login_rate_limits_many_wrong_password_at_once_5_get_401_rest
     assert max_concurrent == 5
 
 
-# G1/G2: only one limit is nearly full, and five attempts pass every test()
-# together. Each attempt has its own email (ip row) or its own IP (email row), so
-# no other limit is shared. Only the hit() of the nearly full limit can stop the
-# losers. Red if that hit() result is ignored: all five get 401.
+# Each attempt has its own email or IP, so only the nearly full limit is shared.
 @mark.parametrize(
     ("limit", "key", "attempts"),
     [
@@ -423,14 +416,11 @@ async def wrong_password_login(client: AsyncClient) -> Response:
     )
 
 
-# The time-travel tests below are paced for 5/min, 10/h and 20/day.
 def test_auth_login_rate_limits_pacing_matches_the_limits() -> None:
     assert (PER_MINUTE.amount, PER_HOUR.amount, PER_DAY.amount) == (5, 10, 20)
 
 
-# L3: at t=122 the minute is free again but the hour holds 10 attempts. The wait
-# runs until the attempts from t=0 leave the hour. Red if the hour limit is
-# missing, never expires, or Retry-After is the whole window.
+# At t=122 the minute is free again, but the hour holds 10 attempts.
 async def test_auth_login_rate_limits_hour_blocks_11th_until_a_slot_frees(
     create_client: ClientFactory,
 ) -> None:
@@ -452,9 +442,7 @@ async def test_auth_login_rate_limits_hour_blocks_11th_until_a_slot_frees(
         assert (await wrong_password_login(client)).status_code == 401
 
 
-# L4: four batches of 5, two hours apart in pairs, so at t=10900 the minute and
-# the hour are empty and only the day is full. Red if the day limit is missing,
-# never expires, or Retry-After comes from a shorter window.
+# At t=10900 the minute and the hour are empty, only the day is full.
 async def test_auth_login_rate_limits_day_blocks_21st_until_a_slot_frees(
     create_client: ClientFactory,
 ) -> None:
@@ -475,9 +463,6 @@ async def test_auth_login_rate_limits_day_blocks_21st_until_a_slot_frees(
         assert (await wrong_password_login(client)).status_code == 401
 
 
-# Refused attempts record nothing, so the wait counts down from the first slot.
-# Red if Retry-After were a constant (the window length) or if a refused
-# attempt moved the window.
 async def test_auth_login_rate_limits_retry_after_shrinks_while_waiting(
     create_client: ClientFactory,
 ) -> None:
@@ -522,9 +507,6 @@ async def test_auth_login_rate_limits_20_burst_wrong_attempts_only_minute_timeou
         assert attempt.status_code == 200
 
 
-# Audit finding #1: one IP sends a whole email cap's worth of wrong logins. Only
-# the 5 attempts that passed every limit may count against the email, so the
-# victim can still log in from elsewhere. Red on the code before ba86c26.
 async def test_auth_login_rate_limits_one_ip_cannot_lock_an_email_for_everyone(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:

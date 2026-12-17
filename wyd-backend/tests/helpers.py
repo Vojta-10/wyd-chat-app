@@ -27,10 +27,7 @@ from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
 
-# A lone surrogate is a valid Python str but can't be encoded as UTF-8, so
-# httpx's json= refuses it. Send json.dumps(payload) as content instead: it
-# escapes the surrogate as the ASCII text \ud800, the same bytes an attacker
-# sends, and the server's JSON parser turns it back into the surrogate.
+# httpx's json= can't encode it: send json.dumps(payload) as content instead.
 LONE_SURROGATE = "\ud800"
 JSON_HEADERS = {"Content-Type": "application/json"}
 
@@ -57,8 +54,7 @@ class LoginUser(Protocol):
     ) -> UserResponse: ...
 
 
-# Any non-empty value passes the CSRF check: the protection is the preflight a
-# custom header forces in a browser, not the value.
+# Any non-empty value passes the CSRF check.
 CSRF_HEADERS = {CSRF_HEADER_NAME: "1"}
 
 
@@ -85,11 +81,7 @@ async def get_block_rows(session: AsyncSession) -> Sequence[tuple[UUID, UUID]]:
 async def create_token_session(
     session: AsyncSession, user_id: UUID, **overrides: Any
 ) -> str:
-    """Insert an active session row for user_id and return its id as a string.
-
-    Inserted directly, not through /login, so it also works for users that
-    can't log in (inactive). overrides replace any column, e.g. revoked_at.
-    """
+    """Insert a session directly, so it also works for users that can't log in."""
     now = datetime.now(UTC)
     token_session = TokenSession(
         **{
@@ -142,8 +134,7 @@ def create_access_token_test_tool(
     }
     for attr in claims_to_delete:
         jwt_body.pop(attr)
-    # jwt_secret=None means "use the real secret", so an unsigned token can't be
-    # requested through it. PyJWT requires key=None for alg "none".
+    # PyJWT requires key=None for alg "none".
     key = None if jwt_encoding_algorithm == "none" else jwt_secret
     jwt_token = encode(
         payload=jwt_body,

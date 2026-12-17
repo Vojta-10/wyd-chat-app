@@ -30,24 +30,20 @@ async def test_posts_methods(
     expected_status_code_get: int,
     expected_status_code_patch_delete: int,
 ) -> None:
-    # User Creations
     owner = await login(username="Owner123", email="owner@example.com")
     stranger = await login(username="Stranger123", email="stranger@example.com")
     blocked_user = await login(username="Blocked123", email="blocked@example.com")
     anonymous = create_client()
 
-    # Post visibility setting
     visibility_body = {"visibility": visibility_setting}
     update_visibility = await owner.client.patch(
         "/v1/users/me/profile", json=visibility_body
     )
     assert update_visibility.status_code == 200
     assert update_visibility.json()["visibility"] == visibility_setting
-    # Post Creation
     post = await owner.client.post("/v1/posts/", json={"description": "Ahoj123"})
     assert post.status_code == 201
     post_id = post.json()["id"]
-    # Block
     if block_direction == "owner_blocked":
         block = await owner.client.put(f"/v1/users/{blocked_user.username}/block")
         assert block.status_code == 204

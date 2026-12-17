@@ -26,7 +26,6 @@ async def fill_ip(rate_limiter: MovingWindowRateLimiter, ip: str) -> None:
         assert await rate_limiter.hit(REFRESH_IP_LIMIT, ip)
 
 
-# The IP limit runs before the token lookup, so a garbage token gets the 429.
 async def test_auth_refresh_rate_limits_ip_full_429(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:
@@ -53,8 +52,6 @@ async def test_auth_refresh_rate_limits_other_ip_still_passes(
     assert response.status_code == 401
 
 
-# Failed refreshes cost a slot too: that is what stops one IP trying token after
-# token. Red if the limit ran only after a valid token.
 @mark.parametrize("cookie", [GARBAGE_TOKEN, None], ids=["garbage-token", "no-token"])
 async def test_auth_refresh_rate_limits_failed_refresh_uses_an_ip_slot(
     create_client: ClientFactory,
@@ -72,8 +69,6 @@ async def test_auth_refresh_rate_limits_failed_refresh_uses_an_ip_slot(
     assert stats.remaining == REFRESH_IP_LIMIT.amount - 1
 
 
-# A valid token over the IP limit: no rotation, no new row, no cookies. Red if
-# the limit ran after the service.
 async def test_auth_refresh_rate_limits_valid_token_over_ip_limit_no_rotation(
     session: AsyncSession,
     login: LoginUser,
@@ -103,8 +98,6 @@ async def session_id_of(session: AsyncSession, user_id: UUID) -> UUID:
     ).one()
 
 
-# R2: ten rotations pass, the eleventh gets 429 without rotating, and the same
-# token works once the minute has passed.
 async def test_auth_refresh_rate_limits_11th_refresh_of_a_session_429_then_works(
     session: AsyncSession, login: LoginUser
 ) -> None:
@@ -129,8 +122,6 @@ async def test_auth_refresh_rate_limits_11th_refresh_of_a_session_429_then_works
     assert after_wait.status_code == 204
 
 
-# R3: tokens that match no session never reach the session limit, so they can't
-# use up a real session's budget. Red if the session limit ran before the lookup.
 @mark.parametrize("cookie", [GARBAGE_TOKEN, None], ids=["garbage-token", "no-token"])
 async def test_auth_refresh_rate_limits_bad_tokens_leave_session_budget_alone(
     create_client: ClientFactory, login: LoginUser, cookie: str | None
@@ -146,7 +137,6 @@ async def test_auth_refresh_rate_limits_bad_tokens_leave_session_budget_alone(
         assert (await user.client.post("/v1/auth/refresh")).status_code == 204
 
 
-# R4: the key is the session, not the user. Red if it were the user id.
 async def test_auth_refresh_rate_limits_two_sessions_of_one_user_separate_budgets(
     create_client: ClientFactory, login: LoginUser
 ) -> None:
@@ -165,8 +155,6 @@ async def test_auth_refresh_rate_limits_two_sessions_of_one_user_separate_budget
     assert (await second_device.post("/v1/auth/refresh")).status_code == 204
 
 
-# Decided 2026-12-16: a refresh that fails after the lookup (here: a revoked
-# session) still uses a slot. Red if the limit moved below the session checks.
 async def test_auth_refresh_rate_limits_refresh_of_revoked_session_uses_a_slot(
     session: AsyncSession,
     login: LoginUser,

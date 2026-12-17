@@ -173,8 +173,7 @@ async def unlike_post(session: AsyncSession, post_id: UUID, user_id: UUID) -> No
 async def can_user_a_view_user_b_post(
     session: AsyncSession, a_id: UUID, b_id: UUID
 ) -> User | None:
-    # outer join + COALESCE: same rule as get_sql_stmt_post_info, so an author
-    # without a profile row counts as "everybody" here too
+    # An author without a profile row counts as "everybody".
     visibility = func.coalesce(UserProfile.visibility, "everybody")
     stmt = (
         select(User)

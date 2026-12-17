@@ -18,9 +18,7 @@ from tests.helpers import ClientFactory, LoginUser, PostFactory, fill
 ISOLATION_KEY = "203.0.113.7"
 
 
-# These two run in file order on purpose. The first fills a limit, and the second
-# must still start empty. If the rate_limiter fixture ever shared counters
-# between tests, the second would see the first one's attempts and fail.
+# These two run in file order: the second fails if tests ever shared counters.
 async def test_rate_limits_isolation_first_test_fills_a_limit(
     rate_limiter: MovingWindowRateLimiter,
 ) -> None:

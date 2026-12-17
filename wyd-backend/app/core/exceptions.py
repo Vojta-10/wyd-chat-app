@@ -64,26 +64,16 @@ async def invalid_token_handler(request: Request, exc: Exception) -> JSONRespons
 
 
 class DisallowedUpdateField(Exception):
-    """A field outside the repository's update allowlist reached the DB layer.
-
-    This is a bug in our code (the schema should have rejected it), not a client
-    error, so it intentionally has NO exception handler and surfaces as a 500.
-    """
+    """A bug in our code, so deliberately no handler: it surfaces as a 500."""
 
     def __init__(self, field: str) -> None:
-        # Only the field *name* goes into the message, never the value (may be PII).
+        # Never the value: it may be personal data.
         super().__init__(f"Field not allowed in user update: {field!r}")
         self.field = field
 
 
 class UserProfileInsertError(Exception):
-    """A user's profile row is still missing after the self-heal insert and re-read.
-
-    The AFTER INSERT trigger on `users` should guarantee every user has a profile,
-    and self-heal covers the rare case where it doesn't. Reaching this means even
-    that failed, so it's an invariant violation on our side, not a client error.
-    It intentionally has NO exception handler and surfaces as a 500.
-    """
+    """The profile self-heal failed too. Deliberately no handler: a 500."""
 
 
 class UserNotFound(Exception):

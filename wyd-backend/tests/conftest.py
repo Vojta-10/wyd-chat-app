@@ -44,9 +44,7 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["DATABASE_URL_POOLING"] = db_url
     os.environ["DATABASE_URL_NO_POOLING"] = db_url
     os.environ["TLS"] = "false"
-    # get_settings is lru_cached and may already have run during imports (before
-    # the env vars above existed). Drop that result, then guard the settings the
-    # app and Alembic will really use, not just the value we meant to set.
+    # get_settings may already be cached from imports, before the env vars above.
     get_settings.cache_clear()
     settings = get_settings()
     for name, url in (
@@ -173,9 +171,6 @@ async def login_user_fixture(
 
 @pytest.fixture()
 def rate_limiter() -> Generator[MovingWindowRateLimiter]:
-    # Fresh counters for every test, so one test's attempts can never push
-    # another over a limit. Mirrors session_factory: the app reads it from
-    # app.state, so the test swaps it there.
     from app.main import app
 
     limiter = MovingWindowRateLimiter(MemoryStorage())
@@ -198,8 +193,6 @@ async def client_factory_fixture(
     def _create_client(
         *, client_host: str = "127.0.0.1", csrf_header: bool = True
     ) -> AsyncClient:
-        # Every client sends the CSRF header unless a test opts out to prove the
-        # check rejects requests without it.
         client = AsyncClient(
             transport=ASGITransport(app=app, client=(client_host, 123)),
             base_url="https://127.0.0.1",
