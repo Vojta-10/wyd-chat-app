@@ -7,7 +7,7 @@ The live, always-current reference is Swagger UI at [`/docs`](https://wyd-chat.u
 - **Auth.** "cookie" means the access-token cookie. "optional" means the endpoint works logged out, and a valid cookie personalizes the answer (`is_liked`, blocks, posts visibility). The access token lives 5–15 minutes; when it expires, `POST /v1/auth/refresh` gets a new one from the refresh cookie.
 - **CSRF header.** Every `POST`, `PUT`, `PATCH` and `DELETE` must send an `X-CSRF-Token` header with any non-empty value, or it gets `403` before any handler or login check runs. `GET` doesn't need it. The value is never checked: the protection is that a browser can't send a custom header cross-origin without a CORS preflight, which only allowlisted origins pass. The name follows the common convention, so frontend tooling recognizes it; a signed token in the same header is planned behind the reverse proxy ([design](design.md#csrf-and-cors)).
 - **Rate limits.** Every endpoint except `/health` counts against a global per-IP limit. Register, login, refresh, creating posts, likes, blocks, username changes and the public reads (feed, post, profile, a user's posts) also have their own ([limits](design.md#rate-limits)). Over a limit they return `429` with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds.
-- **Client IP.** In production these endpoints need Railway's `X-Real-IP` header, which Railway's edge always sets. Without it the request gets a generic `500` (fail closed).
+- **Client IP.** In production every path except `/health` needs Railway's `X-Real-IP` header, which Railway's edge always sets. Without it the request gets a generic `500` (fail closed).
 - **Errors** are JSON `{"detail": ...}`. Validation errors (`422`) list `loc`, `msg` and `type`, and never echo the submitted value.
 
 ## Endpoints
@@ -22,7 +22,7 @@ The live, always-current reference is Swagger UI at [`/docs`](https://wyd-chat.u
 | `GET /v1/sessions/` | cookie | Your live sessions, most recently used first: `session_id`, `ip` (where the session logged in; `null` if that wasn't a valid IP address), `last_used`, `device` (e.g. "Chrome on Mac OS X"), and `current` for the one making the request |
 | `DELETE /v1/sessions/{session_id}` | cookie | Revoke one of your sessions (`204`), including the current one. `404` if it doesn't exist, isn't yours or is already revoked |
 | `GET /v1/users/me` | cookie | Your own account (including email) with your full profile (including theme) |
-| `PATCH /v1/users/me` | cookie | Change your username |
+| `PATCH /v1/users/me` | cookie | Change your username. One successful change per day, then `429`; a failed attempt (`409` taken, `422` invalid) doesn't count |
 | `PATCH /v1/users/me/profile` | cookie | Change display name, bio, pronouns, accent color, theme or posts visibility. Send only the fields you want to change |
 | `GET /v1/users/{username}` | optional | Public account (id, username, join date) with its public profile (no theme). Case-insensitive lookup. `404` if either of you has blocked the other |
 | `GET /v1/users/{username}/posts` | optional | One user's posts, newest first, paginated like the feed |

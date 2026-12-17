@@ -172,7 +172,7 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
     - **Test-then-hit lives in one function**, `rate_limit_test_raise_hit`; use it whenever more than one limit applies to a request. A single limit needs only `rate_limit_hit_raise_if_too_many`.
     - **The email + IP key is built only in `email_ip_identifiers`:** the login limit and the clear after a successful login must use the same order.
     - **Writes are keyed on the user** and run after authentication. Block + unblock have their own counter, so likes can never use up the budget for a safety action. Writes the handler rejects still use a slot.
-    - **Username change:** `hit()` runs in the service after the flushed `UPDATE`, so a taken name is free (a hit can't be undone); over the limit the raise rolls the `UPDATE` back.
+    - **Username change:** `hit()` runs in the service after the flushed `UPDATE`, so a taken name is free (a hit can't be undone). A `test()` before the `UPDATE` refuses a user whose slot is used (added 2026-12-17 after the audit: without it, `409` vs `429` was a free username oracle, and every refusal still wrote). `hit()` stays the authority: a race loser's `UPDATE` is rolled back.
     - **Public reads share one budget per key.** A missing or defective cookie counts as logged out.
 - *Planned (M3):* message send rate per WebSocket connection.
 
@@ -248,6 +248,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 - **Frontend:** a chat UI.
 - **Learn:** the WebSocket protocol, event envelope design, CSWSH, asyncio concurrency, and why one worker is required for now.
 - **Known prerequisite (found by the CSRF audit, 2026-12-11):** the global CSRF dependency (`csrf_custom_header_validation`) takes `request: Request`, and app-level dependencies also run on `@app.websocket` routes, so the first WS route fails its handshake with `TypeError`. Make it accept WebSocket connections (or skip them on purpose: a browser can't set custom headers on a WS handshake, so the Origin check is the CSWSH defense there).
+- **Known prerequisite (found by the rate-limits audit, 2026-12-17):** the global rate-limit middleware passes `websocket` scopes through uncounted, so handshakes are unlimited. Harmless while there are no WS routes; once a handshake does authentication work, it needs a limit.
 
 ### M4: Groups and media → `v1.0.0` 🎉 MVP / portfolio launch
 - **Build:** group chats (create, invite, kick, leave), roles and permissions, chat customization (name, icon, theme, emoji, per-member nicknames), message edit and soft delete. The R2 media pipeline for avatars, banners, post images and chat images.
@@ -266,6 +267,7 @@ The immediate next step after `v1.0.0`, planned for mid-February to end of March
 ### M7: Scale (right after the MVP, alongside RP)
 Moved up from post-MVP on 2026-12-07.
 - **Baseline load test first** (Locust or k6: check their current docs when we start). Never point it at the Neon/Railway production deploy (cost, quotas, real users). Use a local or staging stack.
+- **Measure the limiter's clean-up cost** (found 2026-12-17, accepted until here): `limits`' in-memory storage walks through every counter again and again while requests come in. One IP can build up ~43,000 day-long counters with failed logins; measured on a laptop, that took ~70% of one core at 20 requests/s. Include a run with that many counters, before and after Redis.
 - **Break it on purpose:** run 2 workers and watch chat and rate limiting break.
 - **Fix:** Redis pub/sub for chat fan-out, Redis-backed rate limits.
 - **Caching candidate:** the public profile body (read-heavy, the same for every viewer). Cache the *data*, never the access decision: `get_public_profile` keeps its per-viewer block check. Invalidate on PATCH `/me`, profile PATCH, rename (the cache key changes!) and deactivation. The feed is per-viewer, so it's not a first candidate: a stale cache after a block is a privacy leak.

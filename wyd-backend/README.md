@@ -27,13 +27,15 @@ The backend of **WYD**: a REST API for a social app with accounts, profiles, pos
 ```mermaid
 flowchart LR
     client["Browser / Swagger UI"] -->|HTTPS| edge["Railway edge<br/>TLS, sets X-Real-IP"]
-    edge --> deps
+    edge --> mw
     subgraph app["FastAPI app (one worker)"]
+        mw["Middleware<br/>CORS, global per-IP limit"] --> deps
         deps["Dependencies<br/>CSRF check, auth, client IP, rate limits"] --> routes["Routes<br/>parse, return schemas"]
         routes --> services["Services<br/>business rules, authorization"]
         services --> repos["Repositories<br/>SQL only"]
     end
     repos -->|"TLS, verified"| db[("PostgreSQL on Neon")]
+    mw -.-> limiter
     deps -.-> limiter[("In-memory<br/>rate-limit counters")]
 ```
 
