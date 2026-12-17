@@ -11,8 +11,7 @@ from app.models.user_block import UserBlock
 from app.models.user_profile import UserProfile
 from tests.helpers import LoginUser, PostFactory
 
-# These bypass Pydantic on purpose: they prove the DB itself enforces each
-# rule, so a schema regression can't let bad data reach the table.
+# These bypass Pydantic on purpose: the DB itself must enforce each rule.
 
 
 @mark.parametrize(

@@ -18,8 +18,7 @@ class SessionPublic(BaseModel):
         if self.user_agent is None:
             return "Unknown device"
         ua_object = parse(self.user_agent)
-        # local names so each `is not None` check narrows its own variable
-        # (mypy can't narrow attributes through a combined `a and b` check)
+        # mypy can't narrow attributes through a combined `a and b` check.
         browser, os_info = ua_object.user_agent, ua_object.os
         if browser is not None and os_info is not None:
             return f"{browser.family} on {os_info.family}"

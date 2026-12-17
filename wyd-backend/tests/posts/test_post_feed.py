@@ -124,12 +124,9 @@ async def test_post_feed_pagination(
         for post in feed.json()["posts"]:
             post_feed_seen.append(UUID(post["id"]))
 
-        # Post Creation between two pages, no duplication, correct feed
         if current_page % 2 == 0:
             await create_post(user)
         else:
-            # Cursor deleted between two pages, still correct feed, Post.id
-            # < cursor is correct
             if next_cursor is not None:
                 res = await user.client.delete(f"/v1/posts/{next_cursor}")
                 assert res.status_code == 204

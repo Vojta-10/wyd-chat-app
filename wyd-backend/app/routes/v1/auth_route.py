@@ -67,9 +67,7 @@ async def login(
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
         value=access_token,
-        max_age=settings.JWT_ACCESS_TOKEN_LIFETIME
-        * 60,  # max_age parameter in seconds, our env in /
-        # minutes therefore * 60 to get seconds
+        max_age=settings.JWT_ACCESS_TOKEN_LIFETIME * 60,  # minutes to seconds
         **ACCESS_COOKIE_OPTIONS,
     )
     response.set_cookie(

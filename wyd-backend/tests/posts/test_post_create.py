@@ -107,7 +107,7 @@ async def test_create_new_post_race_author_deactivated_before_reread(
     assert response.status_code == 404
     assert response.json()["detail"] == "Post not found"
 
-    # The 404 rolled the request back: the author is active again, the post is gone.
+    # The 404 rolled the request back, so the author is active again.
     feed = await user.client.get("/v1/posts/")
     assert feed.status_code == 200
     assert feed.json()["posts"] == []

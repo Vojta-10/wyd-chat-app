@@ -27,9 +27,7 @@ async def test_auth_register_happy_path(create_client: ClientFactory) -> None:
 @mark.parametrize(
     "username, email, detail",
     [
-        # same email, other case; the username is new, so only the email can clash
         ("vojta321", "VOJTA123@Example.com", "Email already registered"),
-        # same username, other case; the email is new, so only the username can clash
         ("VOJTA123", "vojta321@example.com", "Username already in use"),
     ],
 )

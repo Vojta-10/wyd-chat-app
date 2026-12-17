@@ -15,8 +15,7 @@ async def test_direct_repo_update_user_disallowed_key_raises_and_changes_nothing
     db_user = await session.scalar(select(User).where(User.id == user.id))
     assert db_user is not None
 
-    # the allowed key comes first, so a set-as-you-go loop would already have
-    # changed username before the disallowed key raises
+    # The allowed key comes first, to prove nothing is set before the raise.
     with raises(DisallowedUpdateField):
         await update_user(session, db_user, {"username": "pwned", "is_active": False})
 

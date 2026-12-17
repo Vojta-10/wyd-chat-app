@@ -2,7 +2,7 @@ import os
 from collections.abc import AsyncGenerator, Callable, Generator
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import dotenv
 import pytest
@@ -11,10 +11,13 @@ from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
+from sqlalchemy import delete
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
+from app.core.constants import CREATE_POST_USER_LIMITS
+from app.models.user import User
 from app.schemas.post import PostPublic
 from tests.helpers import (
     CSRF_HEADERS,
@@ -41,9 +44,7 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["DATABASE_URL_POOLING"] = db_url
     os.environ["DATABASE_URL_NO_POOLING"] = db_url
     os.environ["TLS"] = "false"
-    # get_settings is lru_cached and may already have run during imports (before
-    # the env vars above existed). Drop that result, then guard the settings the
-    # app and Alembic will really use, not just the value we meant to set.
+    # get_settings may already be cached from imports, before the env vars above.
     get_settings.cache_clear()
     settings = get_settings()
     for name, url in (
@@ -84,7 +85,6 @@ async def session_factory() -> AsyncGenerator[SessionFactory]:
         delattr(app.state, "session_factory")
 
 
-# Only for concurrent tests, that do not commit!!!
 @pytest.fixture(name="concurrent_session_factory")
 async def concurrent_session_factory(
     session_factory: SessionFactory,
@@ -109,6 +109,19 @@ async def concurrent_session_factory(
         app.state.session_factory = session_factory
 
 
+@pytest.fixture(name="concurrency_email")
+async def email_and_db_cleanup_after_concurrent_test(
+    concurrent_session_factory: SessionFactory,
+) -> AsyncGenerator[str]:
+    test_email = f"{uuid4()!s}@example.com"
+
+    try:
+        yield test_email
+    finally:
+        async with concurrent_session_factory.begin() as session:
+            await session.execute(delete(User).where(User.email == test_email))
+
+
 @pytest.fixture(name="session")
 async def session_fixture(
     session_factory: SessionFactory,
@@ -125,10 +138,17 @@ async def login_user_fixture(
     create_client: ClientFactory,
 ) -> LoginUser:
     async def _login_user(
-        *, username: str, password: str = TEST_PASSWORD, email: str
+        *,
+        username: str,
+        password: str = TEST_PASSWORD,
+        email: str,
+        client_host: str | None = None,
     ) -> UserResponse:
 
-        client = create_client()
+        if client_host is not None:
+            client = create_client(client_host=client_host)
+        else:
+            client = create_client()
         register = await client.post(
             "/v1/auth/register",
             json={"username": username, "password": password, "email": email},
@@ -151,9 +171,6 @@ async def login_user_fixture(
 
 @pytest.fixture()
 def rate_limiter() -> Generator[MovingWindowRateLimiter]:
-    # Fresh counters for every test, so one test's attempts can never push
-    # another over a limit. Mirrors session_factory: the app reads it from
-    # app.state, so the test swaps it there.
     from app.main import app
 
     limiter = MovingWindowRateLimiter(MemoryStorage())
@@ -176,8 +193,6 @@ async def client_factory_fixture(
     def _create_client(
         *, client_host: str = "127.0.0.1", csrf_header: bool = True
     ) -> AsyncClient:
-        # Every client sends the CSRF header unless a test opts out to prove the
-        # check rejects requests without it.
         client = AsyncClient(
             transport=ASGITransport(app=app, client=(client_host, 123)),
             base_url="https://127.0.0.1",
@@ -193,7 +208,7 @@ async def client_factory_fixture(
 
 
 @pytest.fixture(name="create_post")
-async def create_post_factory() -> PostFactory:
+async def create_post_factory(rate_limiter: MovingWindowRateLimiter) -> PostFactory:
     post_count = 0
 
     async def _create_post(user: UserResponse) -> PostPublic:
@@ -203,6 +218,9 @@ async def create_post_factory() -> PostFactory:
         )
         post_count += 1
         assert created_post.status_code == 201
+        # Paging tests need more posts than one user may create in a minute.
+        for limit in CREATE_POST_USER_LIMITS:
+            await rate_limiter.clear(limit, str(user.id))
         post = created_post.json()
         return PostPublic.model_validate(post)
 

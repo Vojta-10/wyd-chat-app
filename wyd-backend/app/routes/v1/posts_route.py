@@ -3,7 +3,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from app.dependencies import GetCurrentUserDep, GetCurrentUserOptionalDep, SessionDep
+from app.dependencies import (
+    CreatePostRatelimitDep,
+    GetCurrentUserDep,
+    GetCurrentUserOptionalDep,
+    LikeRatelimitDep,
+    ReadRatelimitDep,
+    SessionDep,
+)
 from app.schemas.post import (
     PostCreate,
     PostPaginationOutput,
@@ -31,6 +38,7 @@ posts_router = APIRouter(tags=["posts"])
 async def get_feed_posts(
     session: SessionDep,
     user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: UUID | None = None,
 ) -> PostPaginationOutput:
@@ -41,14 +49,20 @@ async def get_feed_posts(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def get_post(
-    session: SessionDep, post_id: UUID, user: GetCurrentUserOptionalDep
+    session: SessionDep,
+    post_id: UUID,
+    user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
 ) -> PostPublic:
     return await get_post_service(session, post_id, user)
 
 
 @posts_router.post("/", status_code=status.HTTP_201_CREATED, response_model=PostPublic)
 async def create_new_post(
-    session: SessionDep, user: GetCurrentUserDep, payload: PostCreate
+    session: SessionDep,
+    user: GetCurrentUserDep,
+    payload: PostCreate,
+    _: CreatePostRatelimitDep,
 ) -> PostPublic:
     return await create_post_service(session, user.id, payload)
 
@@ -74,7 +88,7 @@ async def patch_post(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def like_post(
-    session: SessionDep, user: GetCurrentUserDep, post_id: UUID
+    session: SessionDep, user: GetCurrentUserDep, post_id: UUID, _: LikeRatelimitDep
 ) -> PostPublic:
     return await like_post_service(session, post_id, user)
 
@@ -83,6 +97,6 @@ async def like_post(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def unlike_post(
-    session: SessionDep, user: GetCurrentUserDep, post_id: UUID
+    session: SessionDep, user: GetCurrentUserDep, post_id: UUID, _: LikeRatelimitDep
 ) -> PostPublic:
     return await unlike_post_service(session, post_id, user)

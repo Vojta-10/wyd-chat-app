@@ -45,8 +45,6 @@ async def test_health_db_down_propagates_as_500(
         await client.get("/health")
 
 
-# The default 422 handler echoed each error's raw `input`. Starlette can't
-# encode a lone surrogate as UTF-8, so any 422 that contained one became a 500.
 @mark.parametrize(
     "method, url, payload",
     [
@@ -113,7 +111,6 @@ async def test_lone_surrogate_in_body_is_422(
     assert response.status_code == 422
 
 
-# The default 422 handler sent a rejected password back in plain text.
 @mark.parametrize(
     "url, payload",
     [

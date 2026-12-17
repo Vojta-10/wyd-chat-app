@@ -45,7 +45,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), `app/middleware/` (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Docs layout (decided 2026-12-16):** `README.md` is the compact front page (pitch, try it, highlights, architecture diagram, quick start, status, top 5 gaps). The depth lives in `docs/`: `api.md` (endpoints, request rules, profile fields), `design.md` (design notes, one section per area), `security.md` (threats → defences → tests, plus the full known-gaps table), `development.md` (setup, tests, configuration, layout) and `deployment.md`. New design notes go into `design.md`, not the README. Docs describe the current state; dated history belongs in commits and specs.
 
@@ -131,7 +131,7 @@ The design below was worked out on 2026-12-07 (H1 step 3).
   - *How (decided 2026-12-11):* an **app-level dependency** (`FastAPI(dependencies=[...])`), not middleware: it shows up in OpenAPI and raises ordinary FastAPI exceptions. It reads the header through `APIKeyHeader(auto_error=False)`, only so OpenAPI declares it and Swagger's **Authorize** button can send it (the demo keeps working); it is not a credential and any non-empty value passes. Accepted side effects: FastAPI parses the body before dependencies run, so malformed JSON gets `422` before the `403`, and unknown paths get `404`; in both cases no handler runs. Preflights never reach it (`CORSMiddleware` answers them).
   - *Deferred to RP (decided 2026-12-11):* a signed double-submit token bound to `sid`, and Fetch Metadata (`Sec-Fetch-Site`). Until frontend and API share one origin, the token would be served by a CORS-readable endpoint (so a CORS mistake breaks it together with the header), and our own frontend sends `Sec-Fetch-Site: same-site`, the same value as an attacker on a sibling subdomain. Behind the proxy both become independent layers.
   - Out of scope for any CSRF defense: XSS on an allowed origin (it can read everything). That's CSP and escaping (H1 headers step).
-- CORS: explicit origin allowlist from `CORS_ORIGINS`, **never** `*`. Today: `allow_methods=["GET", "POST"]`, no credentials (there's no browser frontend yet). Built 2026-12-11 (with CSRF): a `Settings` validator rejects `*` and anything that isn't an exact origin `scheme://host[:port]` at startup; `http` origins only when `ENVIRONMENT=dev`, `https` in prod. Each origin must already be in the exact form a browser sends (lowercase/punycode host, no default port), because Starlette compares strings; `*` is rejected anywhere in an origin. An empty list is allowed (decided 2026-12-11: Starlette then allows no origin, which fails closed). *F1:* `allow_credentials=True`, add `PATCH`/`PUT`/`DELETE`.
+- CORS: explicit origin allowlist from `CORS_ORIGINS`, **never** `*`. Today: `allow_methods=["GET", "POST"]`, no credentials (there's no browser frontend yet). Built 2026-12-11 (with CSRF): a `Settings` validator rejects `*` and anything that isn't an exact origin `scheme://host[:port]` at startup; `http` origins only when `ENVIRONMENT=dev`, `https` in prod. Each origin must already be in the exact form a browser sends (lowercase/punycode host, no default port), because Starlette compares strings; `*` is rejected anywhere in an origin. An empty list is allowed (decided 2026-12-11: Starlette then allows no origin, which fails closed). *F1:* `allow_credentials=True`, add `PATCH`/`PUT`/`DELETE`, and `expose_headers=["Retry-After"]` (without it, frontend JavaScript can't read the wait on a `429`).
 - **Same-site gotcha (F1):** `SameSite` cookies are only sent if the frontend and API are on the *same site*. `wyd.pages.dev` → `wyd-api.onrender.com` is cross-site, and login silently breaks. Fix it with a custom domain (`app.example.com` + `api.example.com`) or a reverse proxy. This is a key lesson.
 
 **HTTP hardening [H1]**
@@ -167,8 +167,14 @@ The design below was worked out on 2026-12-07 (H1 step 3).
     - **The `429` response:** one generic body for every limit, never naming which limit was hit or anything about the account. It does carry `Retry-After`. Hiding the wait wouldn't protect anything, because an attacker can find it by probing and the limits are in the public repo (Kerckhoffs's principle). Showing it helps real users, and the F1 frontend can display "try again in N s".
     - **`X-Real-IP` missing in production:** this can only happen if Railway's edge changed, because every public request passes through it and `/health` is excluded. The client gets a generic `500` that doesn't mention the header. The app logs a distinct `error`-level line, which works as an alarm that Railway's behaviour has changed.
     - **Tests:** a fresh limiter on `app.state` per test (`rate_limiter` fixture); `time-machine` moves `time.time()` for the windows (not `monotonic`, so the event loop keeps running; Postgres's `now()` doesn't move); the race test pauses inside the limiter's `test()` so ignoring a `hit()` result turns it red.
-  - *Next branch (planned):* per-user limits on creating posts and likes, per-IP limits on public reads (feed, user posts, public profiles), and maybe a global baseline (a middleware).
-- Message send rate per WebSocket connection; post and like rate per user.
+  - *Second branch, built 2026-12-16/17 (`feat/rate-limits-content`). Create post user 5/min + 50/day and IP 60/h; like + unlike user 30/min + 300/h; block + unblock user 10/min + 100/h; username change user 1/day; public reads user 60/min or, logged out, IP 100/min; global baseline IP 600/min:*
+    - **Global baseline:** a pure ASGI middleware, so it also covers paths that match no route. Inside `CORSMiddleware` (preflights aren't counted), excludes `/health`, passes `websocket` and `lifespan` scopes through (what a WS handshake should do is an M3 decision).
+    - **Test-then-hit lives in one function**, `rate_limit_test_raise_hit`; use it whenever more than one limit applies to a request. A single limit needs only `rate_limit_hit_raise_if_too_many`.
+    - **The email + IP key is built only in `email_ip_identifiers`:** the login limit and the clear after a successful login must use the same order.
+    - **Writes are keyed on the user** and run after authentication. Block + unblock have their own counter, so likes can never use up the budget for a safety action. Writes the handler rejects still use a slot.
+    - **Username change:** `hit()` runs in the service after the flushed `UPDATE`, so a taken name is free (a hit can't be undone). A `test()` before the `UPDATE` refuses a user whose slot is used (added 2026-12-17 after the audit: without it, `409` vs `429` was a free username oracle, and every refusal still wrote). `hit()` stays the authority: a race loser's `UPDATE` is rolled back.
+    - **Public reads share one budget per key.** A missing or defective cookie counts as logged out.
+- *Planned (M3):* message send rate per WebSocket connection.
 
 **WebSockets [M3]**
 - Validate the `Origin` header on the handshake (Cross-Site WebSocket Hijacking).
@@ -224,8 +230,8 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (known gaps in `docs/security.md`).
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
    - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
-   - per-user limits on posts and likes, per-IP limits on public reads, maybe a global baseline ← **next** (second rate-limits branch)
-   - security headers, TrustedHost, and a body size limit
+   - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
+   - security headers, TrustedHost, and a body size limit ← **next**
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.
@@ -234,6 +240,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 ### F1: Frontend foundation → `v0.4.0` (demo: a real UI)
 - **Build:** start `wyd-frontend/` (React + Vite + TS; write its own CLAUDE.md first) with login/register, profile, feed, posting, and likes. It calls the API with `credentials: "include"` and sends the CSRF header. Deploy it as a static site.
 - **Key lesson:** the **same-site cookie problem** (see Security → Cookies). Decided (2026-11-22): use Vite's dev proxy locally and a cheap custom domain (~$10/yr) for the deploy. The Go reverse proxy comes right after the MVP (see **RP** below). Set this up *before* debugging why login "doesn't work".
+- **Open question for the frontend (found 2026-12-17):** the public reads never return `401`. With an expired access token they answer `200` as if logged out: no `is_liked`, no `logged-in` posts, and counted on the IP's budget. So "refresh on `401`" doesn't trigger there. The frontend has to refresh before the token expires, or notice that it expected to be logged in. A `429` is not that signal: it should wait for `Retry-After`.
 - After F1, disable `/docs` in production.
 
 ### M3: Realtime DMs → `v0.5.0` (demo: two browsers chatting live)
@@ -241,6 +248,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 - **Frontend:** a chat UI.
 - **Learn:** the WebSocket protocol, event envelope design, CSWSH, asyncio concurrency, and why one worker is required for now.
 - **Known prerequisite (found by the CSRF audit, 2026-12-11):** the global CSRF dependency (`csrf_custom_header_validation`) takes `request: Request`, and app-level dependencies also run on `@app.websocket` routes, so the first WS route fails its handshake with `TypeError`. Make it accept WebSocket connections (or skip them on purpose: a browser can't set custom headers on a WS handshake, so the Origin check is the CSWSH defense there).
+- **Known prerequisite (found by the rate-limits audit, 2026-12-17):** the global rate-limit middleware passes `websocket` scopes through uncounted, so handshakes are unlimited. Harmless while there are no WS routes; once a handshake does authentication work, it needs a limit.
 
 ### M4: Groups and media → `v1.0.0` 🎉 MVP / portfolio launch
 - **Build:** group chats (create, invite, kick, leave), roles and permissions, chat customization (name, icon, theme, emoji, per-member nicknames), message edit and soft delete. The R2 media pipeline for avatars, banners, post images and chat images.
@@ -259,6 +267,7 @@ The immediate next step after `v1.0.0`, planned for mid-February to end of March
 ### M7: Scale (right after the MVP, alongside RP)
 Moved up from post-MVP on 2026-12-07.
 - **Baseline load test first** (Locust or k6: check their current docs when we start). Never point it at the Neon/Railway production deploy (cost, quotas, real users). Use a local or staging stack.
+- **Measure the limiter's clean-up cost** (found 2026-12-17, accepted until here): `limits`' in-memory storage walks through every counter again and again while requests come in. One IP can build up ~43,000 day-long counters with failed logins; measured on a laptop, that took ~70% of one core at 20 requests/s. Include a run with that many counters, before and after Redis.
 - **Break it on purpose:** run 2 workers and watch chat and rate limiting break.
 - **Fix:** Redis pub/sub for chat fan-out, Redis-backed rate limits.
 - **Caching candidate:** the public profile body (read-heavy, the same for every viewer). Cache the *data*, never the access decision: `get_public_profile` keeps its per-viewer block check. Invalidate on PATCH `/me`, profile PATCH, rename (the cache key changes!) and deactivation. The feed is per-viewer, so it's not a first candidate: a stale cache after a block is a privacy leak.
@@ -268,6 +277,15 @@ Moved up from post-MVP on 2026-12-07.
 - **M5: Advanced auth:** TOTP 2FA + backup codes + step-up auth; OAuth with GitHub and Google. Also (moved here from H1 on 2026-12-10): **password change** (re-authenticate with the current password, revoke all sessions, email notification), **password reset** by email (single-use, expiring token), and **email verification** on register.
 - **M6: Polish and observability:** typing indicators, read receipts, unread counts, presence, notifications; structlog JSON logs, request IDs, OpenTelemetry, audit log; a multi-stage non-root Dockerfile.
 - **M8 (optional, at the very end, or saved for the next project): Cloud fundamentals.** WYD stays on Railway. Once the app is finished, learn the basics of one big cloud (AWS, Azure or Google Cloud) and try deploying WYD there: IAM and least privilege, networking (VPC, security groups), a container service (e.g. AWS ECS/App Runner, Azure Container Apps, Google Cloud Run), managed secrets, and billing alerts set up *before* anything else. The user decides at the end whether to do this here or in the next project.
+
+### Ideas backlog (after the MVP, not scheduled)
+Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026-12-16: write them down instead of building them, so they're not forgotten and don't slow the MVP). The user picks from here after the MVP. Claude adds an idea here whenever one is parked, with the date and where it came from.
+- **Account-age tiers for post creation** (2026-12-16, rate-limits design): accounts younger than ~24 h get a stricter post limit. Makes the multi-account (Sybil) attack slower without punishing established users. `users.created_at` already exists.
+- **Duplicate-content detection for posts** (2026-12-16): a rate limit caps *how many*, not *how alike*. E.g. reject a post identical to one of the same user's recent posts.
+- **Mutation testing in CI** (2026-12-16, coverage discussion): `mutmut` or similar, to automate the hand-made mutations used to prove tests can fail. Coverage only shows what never ran.
+- **Partial unique index "one live refresh token per session"** (2026-12-09, considered): `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB enforces it even if a future code path forgets the conditional `UPDATE`.
+- **Conditional like insert** (M2 known gap): `INSERT … SELECT … WHERE NOT EXISTS (block)` to close the like-vs-block race.
+- **Emoji ZWJ sequences in display text** (M1 known limitation): allow U+200D only inside valid emoji sequences (needs an emoji-sequence parser).
 
 ## Testing conventions (from H1)
 

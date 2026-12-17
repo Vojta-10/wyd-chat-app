@@ -58,8 +58,6 @@ CHROME_ON_MAC = (
 )
 
 
-# One row per branch of SessionPublic.device: browser + OS, browser only,
-# OS only, neither, and no stored user agent at all.
 @mark.parametrize(
     "user_agent, expected",
     [
@@ -85,7 +83,6 @@ async def test_auth_sessions_list_device_formatting(
 
     devices = {s["session_id"]: s["device"] for s in response.json()}
     assert devices[session_id] == expected
-    # the raw user agent is excluded from the response
     assert all("user_agent" not in s for s in response.json())
 
 

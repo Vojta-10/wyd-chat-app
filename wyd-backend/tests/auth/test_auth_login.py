@@ -289,8 +289,6 @@ async def test_auth_login_revokes_previous_refresh_tokens_session(
     assert (await other_device.post("/v1/auth/refresh")).status_code == 401
 
 
-# The user's live session on one device must survive a login from another
-# device that sends no usable refresh cookie.
 @mark.parametrize(
     "refresh_cookie",
     [None, "garbage", "unknown"],
@@ -303,8 +301,7 @@ async def test_auth_login_without_usable_refresh_cookie_revokes_nothing(
     refresh_cookie: str | None,
 ) -> None:
     user = await login(username="vojta123", email="vojta123@example.com")
-    # one session so far; created_at can't tell sessions apart inside the
-    # test's single transaction (now() is the transaction start), so use the id
+    # now() is frozen in the test's transaction, so created_at can't order them.
     first_session_id = (
         await session.scalars(
             select(TokenSession.family_id).where(TokenSession.user_id == user.id)
@@ -406,14 +403,12 @@ async def test_auth_login_already_revoked_previous_session_keeps_revoked_at(
         )
     ).scalar_one()
 
-    # the jar still holds the refresh cookie of that revoked session
     response = await user.client.post(
         "/v1/auth/login",
         json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
     )
     assert response.status_code == 200
 
-    # the first revoke time is evidence and must not be overwritten
     revoked_at = (
         await session.execute(
             select(TokenSession.revoked_at).where(
@@ -424,20 +419,17 @@ async def test_auth_login_already_revoked_previous_session_keeps_revoked_at(
     assert revoked_at == first_revoked_at
 
 
-# The client IP is display-only, so a host that isn't a plain IP is stored as
-# NULL instead of failing the login (or reaching the INET column as a 500).
+# The IP is display-only: an invalid one is stored as NULL, not rejected.
 @mark.parametrize(
     "client_host, expected_ip",
     [
         ("not-an-ip", None),
-        # what some proxies write into X-Forwarded-For
         ("unknown", None),
         ("", None),
         # a network, not an address: INET would accept and store it as one
         ("1.2.3.4/24", None),
         # ipaddress accepts an IPv6 zone id, INET rejects it
         ("fe80::1%eth0", None),
-        # real addresses must still be stored
         ("203.0.113.7", ip_address("203.0.113.7")),
         ("2001:db8::1", ip_address("2001:db8::1")),
         ("::ffff:203.0.113.7", ip_address("::ffff:203.0.113.7")),
@@ -460,7 +452,6 @@ async def test_auth_login_ip(
     client_host: str,
     expected_ip: IPv4Address | IPv6Address | None,
 ) -> None:
-    # IP4: in dev the client IP is the socket peer, format-checked
     override_settings(ENVIRONMENT="dev")
     client = create_client(client_host=client_host)
     register = await client.post(
@@ -486,9 +477,7 @@ async def test_auth_login_ip(
     assert token_session_ip == expected_ip
 
 
-# Security audit 2026-12-10: argon2 encodes the password to UTF-8 only on the
-# registered-email branch, so a lone surrogate gave 500 for a registered email
-# and 401 for an unknown one, an oracle for which emails exist.
+# Argon2 can't encode it, which once gave a 500 only for registered emails.
 async def test_auth_login_lone_surrogate_same_response_for_unknown_email(
     login: LoginUser, create_client: ClientFactory
 ) -> None:

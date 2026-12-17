@@ -37,9 +37,7 @@ class Settings(BaseSettings):
         # An empty list is allowed: Starlette then lets no browser origin through.
         allowed_schemes = HTTP_SCHEMES if self.ENVIRONMENT == "dev" else HTTPS_ONLY
         for origin in self.CORS_ORIGINS:
-            # `*` alone is Starlette's "allow every origin". Inside a host the
-            # URL parser accepts it, but Starlette compares literal strings, so a
-            # "subdomain wildcard" would silently match nothing.
+            # Starlette compares literal strings: a subdomain wildcard matches nothing.
             if "*" in origin:
                 raise ValueError(f"Origin must not contain a wildcard: {origin!r}")
 
@@ -53,10 +51,7 @@ class Settings(BaseSettings):
                     f"Origin scheme not allowed in {self.ENVIRONMENT}: {origin!r}"
                 )
 
-            # Starlette compares origins as exact strings, against the Origin
-            # header a browser builds from the parsed URL. So the value must
-            # already be in that form: no path, query, fragment or userinfo, a
-            # lowercase (punycode) host, and no default port.
+            # Must equal the Origin header a browser sends: Starlette compares strings.
             if origin != _canonical_origin(parsed):
                 raise ValueError(
                     "Origin must be exactly scheme://host[:port] as a browser "

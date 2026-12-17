@@ -18,7 +18,6 @@ def new_user(n: int) -> dict[str, str]:
     }
 
 
-# R1: five registrations pass, the sixth gets 429 before Argon2 and the insert.
 async def test_auth_register_rate_limits_6th_from_one_ip_429_no_hash_no_row(
     create_client: ClientFactory,
     session: AsyncSession,
@@ -61,8 +60,7 @@ async def test_auth_register_rate_limits_other_ip_still_passes(
     assert response.status_code == 201
 
 
-# A 409 says whether an email is taken, so a failed registration must cost a
-# slot too, or probing for taken emails would be free.
+# Otherwise probing for taken emails (409) would be free.
 async def test_auth_register_rate_limits_taken_email_uses_a_slot(
     create_client: ClientFactory, rate_limiter: MovingWindowRateLimiter
 ) -> None:

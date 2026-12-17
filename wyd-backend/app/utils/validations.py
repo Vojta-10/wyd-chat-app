@@ -3,8 +3,7 @@ import unicodedata
 
 from pydantic import AfterValidator, SecretStr
 
-# U+2028 LINE SEPARATOR (Zl) and U+2029 PARAGRAPH SEPARATOR (Zp) aren't in a
-# "C" category, but they break a line just like \n.
+# U+2028 and U+2029 aren't in a "C" category, but break a line like \n.
 LINE_SEPARATOR_CATEGORIES = frozenset({"Zl", "Zp"})
 
 
@@ -23,7 +22,6 @@ def reject_control_chars(exempt_chars: frozenset[str] = frozenset()) -> AfterVal
 
 
 def normalize_line_breaks(value: str) -> str:
-    """Turn CRLF and U+2028/U+2029 (line/paragraph separator) into LF."""
     return value.replace("\r\n", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
 
 

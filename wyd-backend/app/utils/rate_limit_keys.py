@@ -16,3 +16,8 @@ def ip_identifier(ip: str | None) -> str:
         # One connection gets a whole /64, so the client can't rotate within it.
         return str(ip_network(f"{address}/64", strict=False).network_address)
     return str(address)
+
+
+# The order is part of the key, so the pair is only built here.
+def email_ip_identifiers(email: str, ip: str | None) -> tuple[str, str]:
+    return email_identifier(email), ip_identifier(ip)

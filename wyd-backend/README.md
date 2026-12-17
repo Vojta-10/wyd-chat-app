@@ -27,13 +27,15 @@ The backend of **WYD**: a REST API for a social app with accounts, profiles, pos
 ```mermaid
 flowchart LR
     client["Browser / Swagger UI"] -->|HTTPS| edge["Railway edge<br/>TLS, sets X-Real-IP"]
-    edge --> deps
+    edge --> mw
     subgraph app["FastAPI app (one worker)"]
+        mw["Middleware<br/>CORS, global per-IP limit"] --> deps
         deps["Dependencies<br/>CSRF check, auth, client IP, rate limits"] --> routes["Routes<br/>parse, return schemas"]
         routes --> services["Services<br/>business rules, authorization"]
         services --> repos["Repositories<br/>SQL only"]
     end
     repos -->|"TLS, verified"| db[("PostgreSQL on Neon")]
+    mw -.-> limiter
     deps -.-> limiter[("In-memory<br/>rate-limit counters")]
 ```
 
@@ -56,12 +58,12 @@ The tests need only Docker: `docker compose up -d && uv run pytest`. Details, co
 
 ## Status
 
-H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection and rate limits on the auth endpoints. Next: rate limits on content and public reads, security headers, a breached-password check, and CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
+H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection and rate limits (auth, writes, public reads and a global per-IP baseline). Next: security headers, a breached-password check, and CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
 ## Known gaps (top 5)
 
 - **No password change or reset yet** (M5, together with email).
-- **Only the auth endpoints are rate-limited**: posts, likes and public reads are next.
+- **Per-IP limits are shared by everyone behind one NAT**: on a university network, logged-out readers can use up each other's budget. Logged-in reads and most writes count per user instead.
 - **Rate-limit counters live in memory**, so the app runs one worker until Redis (M7).
 - **Register reveals whether an email is taken** (`409`); slowed down by the register limit, fixed with email sending later.
 - **No CI yet**: tests, mypy and gitleaks run only locally (H1, last step).

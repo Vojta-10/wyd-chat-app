@@ -51,7 +51,6 @@ async def test_csrf_no_state_changed(login: LoginUser) -> None:
     assert session_dead.status_code == 401
 
 
-# Our own frontend must be able to send the header: its preflight has to pass.
 async def test_csrf_preflight_from_allowed_origin_allows_the_header(
     create_client: ClientFactory,
 ) -> None:
@@ -69,8 +68,6 @@ async def test_csrf_preflight_from_allowed_origin_allows_the_header(
     assert CSRF_HEADER_NAME.lower() in allowed
 
 
-# The attack the header relies on: a sibling origin's preflight fails, so the
-# browser never sends the real request.
 async def test_csrf_preflight_from_other_origin_is_rejected(
     create_client: ClientFactory,
 ) -> None:
@@ -85,8 +82,7 @@ async def test_csrf_preflight_from_other_origin_is_rejected(
     assert "access-control-allow-origin" not in response.headers
 
 
-# /docs only gets the Authorize button if OpenAPI declares the header as a
-# security scheme, and every operation has to require it.
+# Swagger's Authorize button needs the header declared as a security scheme.
 async def test_csrf_header_is_declared_in_openapi(
     create_client: ClientFactory,
 ) -> None:
@@ -129,8 +125,6 @@ async def test_csrf_each_unsafe_route_403_without_csrf_header(
     assert response.json()["detail"] == f"{CSRF_HEADER_NAME} not present"
 
 
-# An empty value counts as missing. Only APIKeyHeader's `if not api_key`
-# guarantees that: a plain `Header()` would hand the check `""`, not `None`.
 async def test_csrf_empty_header_value_403(create_client: ClientFactory) -> None:
     client = create_client(csrf_header=False)
 

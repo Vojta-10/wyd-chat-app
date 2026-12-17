@@ -37,9 +37,7 @@ async def test_auth_logout_cookie_cleared_with_same_flags(login: LoginUser) -> N
     access_cookie = cookie[ACCESS_COOKIE_NAME]
     assert access_cookie.value == ""
     assert access_cookie["max-age"] == "0"
-    # a browser only replaces the cookie if the deleting Set-Cookie is itself a
-    # valid __Host- cookie (Secure, Path=/, no Domain); otherwise it is ignored
-    # and the old token stays
+    # A browser ignores a deleting Set-Cookie that isn't a valid __Host- cookie itself.
     assert access_cookie["secure"] is True
     assert access_cookie["httponly"] is True
     assert access_cookie["samesite"] == "strict"
@@ -85,8 +83,7 @@ async def test_auth_logout_refresh_cookie_cleared_with_same_flags(
     refresh_cookie = cookie[REFRESH_COOKIE_NAME]
     assert refresh_cookie.value == ""
     assert refresh_cookie["max-age"] == "0"
-    # same rule as above: the deleting Set-Cookie must match the original's
-    # Path, or the browser keeps the old refresh token
+    # Path must match the original's, or the browser keeps the old token.
     assert refresh_cookie["secure"] is True
     assert refresh_cookie["httponly"] is True
     assert refresh_cookie["samesite"] == "strict"
@@ -101,8 +98,7 @@ async def test_auth_logout_without_valid_refresh_cookie_still_clears_cookies(
     session: AsyncSession,
     refresh_cookie: str | None,
 ) -> None:
-    # Someone else's live session exists, so "nothing was revoked" means
-    # something: a logout that revoked the wrong row would show up here.
+    # A live session of someone else, so revoking the wrong row would show.
     bystander = await login(username="vojta123", email="vojta123@example.com")
     client = create_client()
     if refresh_cookie == "unknown":
@@ -207,8 +203,6 @@ async def test_auth_logout_all_cookies_cleared_with_same_flags(
     cleared = cookie[cookie_name]
     assert cleared.value == ""
     assert cleared["max-age"] == "0"
-    # the deleting Set-Cookie must match the original's flags and Path, or the
-    # browser ignores it and keeps the old token (see the logout tests above)
     assert cleared["secure"] is True
     assert cleared["httponly"] is True
     assert cleared["samesite"] == "strict"

@@ -43,8 +43,7 @@ async def test_direct_repo_patch_post_disallowed_key_raises_and_changes_nothing(
     assert db_post is not None
     assert db_post.description == "Example post 0"
 
-    # the allowed key comes first, so a set-as-you-go loop would already have
-    # changed description before the disallowed key raises
+    # The allowed key comes first, to prove nothing is set before the raise.
     with raises(DisallowedUpdateField):
         await patch_post(
             session, db_post, {"description": "pwned", "user_id": user2.id}
