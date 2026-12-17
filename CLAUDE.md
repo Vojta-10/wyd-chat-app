@@ -50,7 +50,7 @@ Claude **actively reminds** the user to:
 
 ## Railway and Neon: read freely, ask before anything else (hard rule, since 2026-12-17)
 
-Claude has the Railway and Neon connectors (both the plugin and the claude.ai copy of each). Production runs there, so:
+Claude has the Railway and Neon connectors (both the plugin and the claude.ai copy of each). The same rule covers the `railway` and `neon` CLIs run through Bash. Production runs there, so:
 
 - **Reads without asking:** listing and describing projects, services, branches, deployments, domains, schemas, logs, metrics, database stats and audits, docs search.
 - **Everything else needs the user's explicit yes first:** any create, update, delete, deploy, redeploy, restart, variable change, migration, branch, backup/restore, cron or automation run, and the `railway-agent` tool. Before asking, Claude shows exactly what it will do: the tool, the target (project / service / branch / environment), and the full arguments (for SQL, the full statement). One yes covers that one action only.
