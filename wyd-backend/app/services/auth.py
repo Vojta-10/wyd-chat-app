@@ -50,7 +50,7 @@ from app.repositories.user import (
 )
 from app.schemas.user import UserCreate, UserLogin
 from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
-from app.utils.rate_limit_keys import email_identifier, ip_identifier
+from app.utils.rate_limit_keys import email_ip_identifiers
 
 
 async def register_account(session: AsyncSession, payload: UserCreate) -> User:
@@ -111,9 +111,7 @@ async def login_account(
     )
 
     for limit in LOGIN_EMAIL_IP_LIMITS:
-        await rate_limiter.clear(
-            limit, email_identifier(payload.email), ip_identifier(ip)
-        )
+        await rate_limiter.clear(limit, *email_ip_identifiers(payload.email, ip))
 
     raw_refresh_token = create_refresh_token()
     hashed_token = hash_refresh_token(raw_refresh_token)

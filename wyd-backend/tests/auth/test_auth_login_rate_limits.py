@@ -112,6 +112,10 @@ async def test_auth_login_rate_limits_success_clears_only_email_ip(
             "/v1/auth/login", json={"email": EMAIL, "password": WRONG_PASSWORD}
         )
         assert response.status_code == 401
+    # An unused counter looks the same as a cleared one, so prove it was used.
+    for limit in LOGIN_EMAIL_IP_LIMITS:
+        stats = await rate_limiter.get_window_stats(limit, EMAIL, IP)
+        assert stats.remaining == limit.amount - 3
 
     response = await client.post(
         "/v1/auth/login", json={"email": EMAIL, "password": TEST_PASSWORD}

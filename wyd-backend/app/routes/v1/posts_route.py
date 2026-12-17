@@ -3,7 +3,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from app.dependencies import GetCurrentUserDep, GetCurrentUserOptionalDep, SessionDep
+from app.dependencies import (
+    CreatePostRatelimitDep,
+    GetCurrentUserDep,
+    GetCurrentUserOptionalDep,
+    SessionDep,
+)
 from app.schemas.post import (
     PostCreate,
     PostPaginationOutput,
@@ -48,7 +53,10 @@ async def get_post(
 
 @posts_router.post("/", status_code=status.HTTP_201_CREATED, response_model=PostPublic)
 async def create_new_post(
-    session: SessionDep, user: GetCurrentUserDep, payload: PostCreate
+    session: SessionDep,
+    user: GetCurrentUserDep,
+    payload: PostCreate,
+    _: CreatePostRatelimitDep,
 ) -> PostPublic:
     return await create_post_service(session, user.id, payload)
 

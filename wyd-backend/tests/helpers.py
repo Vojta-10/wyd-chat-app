@@ -48,7 +48,12 @@ class UserResponse:
 
 class LoginUser(Protocol):
     async def __call__(
-        self, *, username: str, password: str = TEST_PASSWORD, email: str
+        self,
+        *,
+        username: str,
+        password: str = TEST_PASSWORD,
+        email: str,
+        client_host: str | None = None,
     ) -> UserResponse: ...
 
 

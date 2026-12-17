@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, get_settings
+from app.core.constants import CREATE_POST_USER_LIMITS
 from app.models.user import User
 from app.schemas.post import PostPublic
 from tests.helpers import (
@@ -139,10 +140,17 @@ async def login_user_fixture(
     create_client: ClientFactory,
 ) -> LoginUser:
     async def _login_user(
-        *, username: str, password: str = TEST_PASSWORD, email: str
+        *,
+        username: str,
+        password: str = TEST_PASSWORD,
+        email: str,
+        client_host: str | None = None,
     ) -> UserResponse:
 
-        client = create_client()
+        if client_host is not None:
+            client = create_client(client_host=client_host)
+        else:
+            client = create_client()
         register = await client.post(
             "/v1/auth/register",
             json={"username": username, "password": password, "email": email},
@@ -207,7 +215,7 @@ async def client_factory_fixture(
 
 
 @pytest.fixture(name="create_post")
-async def create_post_factory() -> PostFactory:
+async def create_post_factory(rate_limiter: MovingWindowRateLimiter) -> PostFactory:
     post_count = 0
 
     async def _create_post(user: UserResponse) -> PostPublic:
@@ -217,6 +225,9 @@ async def create_post_factory() -> PostFactory:
         )
         post_count += 1
         assert created_post.status_code == 201
+        # Paging tests need more posts than one user may create in a minute.
+        for limit in CREATE_POST_USER_LIMITS:
+            await rate_limiter.clear(limit, str(user.id))
         post = created_post.json()
         return PostPublic.model_validate(post)
 

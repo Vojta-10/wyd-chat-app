@@ -44,6 +44,13 @@ REFRESH_IP_LIMIT: Final = RateLimitItemPerMinute(60, namespace="refresh-ip")
 # Global baseline, every path except /health. Loose: it only stops floods, and
 # it also caps paths that match no route, which no dependency ever sees.
 GLOBAL_IP_LIMIT: Final = RateLimitItemPerMinute(600, namespace="global-ip")
+# Create post, account: both windows at once, against one account flooding the feed.
+CREATE_POST_USER_LIMITS: Final = (
+    RateLimitItemPerMinute(5, namespace="create-post-user"),
+    RateLimitItemPerDay(50, namespace="create-post-user"),
+)
+# Create post, source: one IP rotating through many accounts.
+CREATE_POST_IP_LIMIT: Final = RateLimitItemPerHour(60, namespace="create-post-ip")
 # One body for every limit: naming the limit or the account would leak.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 
