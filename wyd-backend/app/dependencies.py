@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.constants import (
     ACCESS_COOKIE_NAME,
+    BLOCK_USER_LIMITS,
     CREATE_POST_IP_LIMIT,
     CREATE_POST_USER_LIMITS,
     CSRF_HEADER_NAME,
+    LIKE_USER_LIMITS,
     LOGIN_EMAIL_IP_LIMITS,
     LOGIN_EMAIL_LIMIT,
     LOGIN_IP_LIMIT,
@@ -165,6 +167,16 @@ async def create_post_rate_limits(
     )
 
 
+async def like_rate_limits(request: Request, user: GetCurrentUserDep) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    await rate_limit_test_raise_hit(rate_limiter, (LIKE_USER_LIMITS, (str(user.id),)))
+
+
+async def block_rate_limits(request: Request, user: GetCurrentUserDep) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    await rate_limit_test_raise_hit(rate_limiter, (BLOCK_USER_LIMITS, (str(user.id),)))
+
+
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
 type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
@@ -175,3 +187,5 @@ type LoginRatelimitDep = Annotated[None, Depends(login_rate_limit)]
 type RefreshRatelimitDep = Annotated[None, Depends(refresh_rate_limit)]
 type RegisterRatelimitDep = Annotated[None, Depends(register_rate_limit)]
 type CreatePostRatelimitDep = Annotated[None, Depends(create_post_rate_limits)]
+type LikeRatelimitDep = Annotated[None, Depends(like_rate_limits)]
+type BlockRatelimitDep = Annotated[None, Depends(block_rate_limits)]

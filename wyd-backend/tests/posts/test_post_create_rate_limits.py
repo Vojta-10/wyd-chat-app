@@ -122,3 +122,15 @@ async def test_post_create_rate_limits_over_one_limit_no_slot_taken_from_other_l
             )
         ).remaining
     )
+
+
+async def test_post_create_rate_limits_invalid_post_uses_a_slot(
+    login: LoginUser, rate_limiter: MovingWindowRateLimiter
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+
+    response = await user.client.post("/v1/posts/", json={})
+
+    assert response.status_code == 422
+    stats = await rate_limiter.get_window_stats(PER_MINUTE, str(user.id))
+    assert stats.remaining == PER_MINUTE.amount - 1

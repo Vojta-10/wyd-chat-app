@@ -51,6 +51,20 @@ CREATE_POST_USER_LIMITS: Final = (
 )
 # Create post, source: one IP rotating through many accounts.
 CREATE_POST_IP_LIMIT: Final = RateLimitItemPerHour(60, namespace="create-post-ip")
+# Like + unlike share one counter, because the abuse is toggling. Block + unblock
+# have their own, so likes can never use up the budget for blocking someone.
+LIKE_USER_LIMITS: Final = (
+    RateLimitItemPerMinute(30, namespace="like-user"),
+    RateLimitItemPerHour(300, namespace="like-user"),
+)
+BLOCK_USER_LIMITS: Final = (
+    RateLimitItemPerMinute(10, namespace="block-user"),
+    RateLimitItemPerHour(100, namespace="block-user"),
+)
+# Stops one account from cycling through names to keep others from taking them.
+USERNAME_CHANGE_USER_LIMIT: Final = RateLimitItemPerDay(
+    1, namespace="username-change-user"
+)
 # One body for every limit: naming the limit or the account would leak.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 

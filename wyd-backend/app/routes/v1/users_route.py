@@ -1,9 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 
-from app.dependencies import GetCurrentUserDep, GetCurrentUserOptionalDep, SessionDep
+from app.dependencies import (
+    BlockRatelimitDep,
+    GetCurrentUserDep,
+    GetCurrentUserOptionalDep,
+    SessionDep,
+)
 from app.models.user import User
 from app.models.user_profile import UserProfile
 from app.schemas.post import PostPaginationOutput
@@ -44,10 +49,12 @@ async def get_user_by_username(
 
 @users_router.patch("/me", status_code=status.HTTP_200_OK, response_model=UserSelf)
 async def update_me(
-    session: SessionDep, user: GetCurrentUserDep, payload: UserPatch
+    request: Request, session: SessionDep, user: GetCurrentUserDep, payload: UserPatch
 ) -> User:
     excluded_payload = payload.model_dump(exclude_unset=True)
-    return await update_user_fields(session, user, excluded_payload)
+    return await update_user_fields(
+        session, request.app.state.rate_limiter, user, excluded_payload
+    )
 
 
 @users_router.patch(
@@ -80,6 +87,7 @@ async def block_user(
     session: SessionDep,
     user: GetCurrentUserDep,
     username: Annotated[str, username_constraint],
+    _: BlockRatelimitDep,
 ) -> None:
     await block_user_service(session, user, username)
 
@@ -89,5 +97,6 @@ async def unblock_user(
     session: SessionDep,
     user: GetCurrentUserDep,
     username: Annotated[str, username_constraint],
+    _: BlockRatelimitDep,
 ) -> None:
     await delete_block_service(session, user, username)

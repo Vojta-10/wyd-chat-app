@@ -1,7 +1,9 @@
 from typing import Any
 
+from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import USERNAME_CHANGE_USER_LIMIT
 from app.core.exceptions import BlockSelfError, UserNotFound
 from app.models.user import User
 from app.repositories.user import (
@@ -13,14 +15,25 @@ from app.repositories.user import (
     update_user,
     user_block_check_both_direction,
 )
+from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
 
 
 async def update_user_fields(
-    session: AsyncSession, user: User, payload: dict[str, Any]
+    session: AsyncSession,
+    rate_limiter: MovingWindowRateLimiter,
+    user: User,
+    payload: dict[str, Any],
 ) -> User:
     if not payload:
         return user
+    username_changes = "username" in payload and payload["username"] != user.username
     await update_user(session, user, payload)
+    # After the UPDATE, so a taken name doesn't cost the day's slot (a hit can't be
+    # undone). Over the limit, the raise rolls the UPDATE back.
+    if username_changes:
+        await rate_limit_hit_raise_if_too_many(
+            rate_limiter, USERNAME_CHANGE_USER_LIMIT, str(user.id)
+        )
     return user
 
 

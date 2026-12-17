@@ -7,6 +7,7 @@ from app.dependencies import (
     CreatePostRatelimitDep,
     GetCurrentUserDep,
     GetCurrentUserOptionalDep,
+    LikeRatelimitDep,
     SessionDep,
 )
 from app.schemas.post import (
@@ -82,7 +83,7 @@ async def patch_post(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def like_post(
-    session: SessionDep, user: GetCurrentUserDep, post_id: UUID
+    session: SessionDep, user: GetCurrentUserDep, post_id: UUID, _: LikeRatelimitDep
 ) -> PostPublic:
     return await like_post_service(session, post_id, user)
 
@@ -91,6 +92,6 @@ async def like_post(
     "/{post_id}/like", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def unlike_post(
-    session: SessionDep, user: GetCurrentUserDep, post_id: UUID
+    session: SessionDep, user: GetCurrentUserDep, post_id: UUID, _: LikeRatelimitDep
 ) -> PostPublic:
     return await unlike_post_service(session, post_id, user)
