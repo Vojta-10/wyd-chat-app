@@ -1,10 +1,11 @@
+import time
 from typing import Any
 
 from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import USERNAME_CHANGE_USER_LIMIT
-from app.core.exceptions import BlockSelfError, UserNotFound
+from app.core.exceptions import BlockSelfError, TooManyRequests, UserNotFound
 from app.models.user import User
 from app.repositories.user import (
     block_user,
@@ -27,6 +28,15 @@ async def update_user_fields(
     if not payload:
         return user
     username_changes = "username" in payload and payload["username"] != user.username
+    if username_changes and not await rate_limiter.test(
+        USERNAME_CHANGE_USER_LIMIT, str(user.id)
+    ):
+        timeout = (
+            await rate_limiter.get_window_stats(
+                USERNAME_CHANGE_USER_LIMIT, str(user.id)
+            )
+        ).reset_time - time.time()
+        raise TooManyRequests(timeout)
     await update_user(session, user, payload)
     # After the UPDATE: a taken name must not cost the slot (no way to undo a hit).
     if username_changes:

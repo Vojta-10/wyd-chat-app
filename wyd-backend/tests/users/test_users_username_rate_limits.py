@@ -5,12 +5,13 @@ from uuid import uuid4
 from httpx import Response
 from limits.aio.strategies import MovingWindowRateLimiter
 from pytest import MonkeyPatch, mark
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import USERNAME_CHANGE_USER_LIMIT
 from app.models.user import User
 from app.repositories.user import update_user
-from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
+from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser, fill
 
 
 async def test_users_username_rate_limits_second_change_rejected(
@@ -69,6 +70,43 @@ async def test_users_username_rate_limits_other_user_on_the_same_ip_still_passes
 
     assert first.status_code == 200
     assert other.status_code == 200
+
+
+async def test_users_username_rate_limits_over_limit_calls_for_used_username_429(
+    login: LoginUser, session: AsyncSession, rate_limiter: MovingWindowRateLimiter
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    blocked = await login(username="blocked123", email="other@example.com")
+    deactivated = await login(
+        username="deactivated", email="other_deactivated@example.com"
+    )
+
+    await session.execute(
+        update(User).where(User.id == deactivated.id).values(is_active=False)
+    )
+    block = await user.client.put(f"/v1/users/{blocked.username}/block")
+    assert block.status_code == 204
+
+    await fill(rate_limiter, USERNAME_CHANGE_USER_LIMIT, str(user.id))
+
+    response1 = await user.client.patch("/v1/users/me", json={"username": "blocked123"})
+    assert response1.status_code == 429
+    response2 = await user.client.patch(
+        "/v1/users/me", json={"username": "deactivated"}
+    )
+    assert response2.status_code == 429
+
+
+async def test_users_username_rate_limits_current_username_passes_over_the_limit(
+    login: LoginUser, rate_limiter: MovingWindowRateLimiter
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    await fill(rate_limiter, USERNAME_CHANGE_USER_LIMIT, str(user.id))
+
+    response = await user.client.patch("/v1/users/me", json={"username": "vojta123"})
+
+    assert response.status_code == 200
+    assert response.json()["username"] == "vojta123"
 
 
 async def test_users_username_rate_limits_two_changes_at_once_only_one_succeeds(
