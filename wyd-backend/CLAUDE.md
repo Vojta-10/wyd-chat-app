@@ -152,7 +152,7 @@ The design below was worked out on 2026-12-07 (H1 step 3).
 - Negative cases like "user B cannot read user A's conversation" need tests, written together with the feature.
 
 **Rate limiting and abuse [H1; per-connection limits in M3]**
-- Login, register, refresh and 2FA: limit per IP **and** per account, with progressive backoff or temporary lockout.
+- Login, register, refresh and 2FA: limit per IP **and** per account, with progressive backoff.
   - *Design decided 2026-12-12, built 2026-12-15/16 (branch `feat/rate-limits`). Numbers in `core/constants.py`: login email+IP 5/min + 10/h + 20/day, email 50/h, IP 30/min; register IP 5/h; refresh IP 60/min, session 10/min. Moving window, in-memory storage on `app.state`:*
     - **Login gets three limits:** email+IP (strict, escalating backoff made from stacked windows, e.g. per minute + per hour + per day), email alone (loose cap, stops one account being guessed from many IPs), and IP alone (loose cap, stops spraying from one source; loose because of shared IPs such as CGNAT). Distributed spraying from many IPs is left to the HIBP check.
     - **Backoff, never a hard lock:** a lock would let anyone who knows an email lock its owner out, and OWASP's escape route (log in via password reset) doesn't exist until M5.
