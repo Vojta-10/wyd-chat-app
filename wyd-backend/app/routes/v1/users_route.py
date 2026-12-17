@@ -7,6 +7,7 @@ from app.dependencies import (
     BlockRatelimitDep,
     GetCurrentUserDep,
     GetCurrentUserOptionalDep,
+    ReadRatelimitDep,
     SessionDep,
 )
 from app.models.user import User
@@ -43,6 +44,7 @@ async def get_user_by_username(
     session: SessionDep,
     username: Annotated[str, username_constraint],
     user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
 ) -> User:
     return await get_public_profile(session, username, user)
 
@@ -76,6 +78,7 @@ async def get_users_posts(
     session: SessionDep,
     username: Annotated[str, username_constraint],
     user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: UUID | None = None,
 ) -> PostPaginationOutput:

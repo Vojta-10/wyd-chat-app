@@ -50,6 +50,9 @@ USERNAME_CHANGE_USER_LIMIT: Final = RateLimitItemPerDay(
     1, namespace="username-change-user"
 )
 
+PUBLIC_READ_USER_LIMIT: Final = RateLimitItemPerMinute(60, namespace="public-read-user")
+PUBLIC_READ_IP_LIMIT: Final = RateLimitItemPerMinute(100, namespace="public-read-ip")
+
 # The same for every limit, so a 429 never reveals which one was hit.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 

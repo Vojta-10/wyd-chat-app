@@ -20,6 +20,8 @@ from app.core.constants import (
     LOGIN_EMAIL_IP_LIMITS,
     LOGIN_EMAIL_LIMIT,
     LOGIN_IP_LIMIT,
+    PUBLIC_READ_IP_LIMIT,
+    PUBLIC_READ_USER_LIMIT,
     REFRESH_IP_LIMIT,
     REGISTER_IP_LIMIT,
 )
@@ -177,6 +179,20 @@ async def block_rate_limits(request: Request, user: GetCurrentUserDep) -> None:
     await rate_limit_test_raise_hit(rate_limiter, (BLOCK_USER_LIMITS, (str(user.id),)))
 
 
+async def read_rate_limit(
+    request: Request, user: GetCurrentUserOptionalDep, ip: GetIpDep
+) -> None:
+    rate_limiter: MovingWindowRateLimiter = request.app.state.rate_limiter
+    if user is None:
+        await rate_limit_hit_raise_if_too_many(
+            rate_limiter, PUBLIC_READ_IP_LIMIT, ip_identifier(ip)
+        )
+    else:
+        await rate_limit_hit_raise_if_too_many(
+            rate_limiter, PUBLIC_READ_USER_LIMIT, str(user.id)
+        )
+
+
 type GetCurrentUserDep = Annotated[User, Depends(get_current_user)]
 type GetCurrentSessionIdDep = Annotated[UUID, Depends(get_current_session_id)]
 type GetCurrentUserOptionalDep = Annotated[
@@ -189,3 +205,4 @@ type RegisterRatelimitDep = Annotated[None, Depends(register_rate_limit)]
 type CreatePostRatelimitDep = Annotated[None, Depends(create_post_rate_limits)]
 type LikeRatelimitDep = Annotated[None, Depends(like_rate_limits)]
 type BlockRatelimitDep = Annotated[None, Depends(block_rate_limits)]
+type ReadRatelimitDep = Annotated[None, Depends(read_rate_limit)]

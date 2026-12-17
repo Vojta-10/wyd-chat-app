@@ -8,6 +8,7 @@ from app.dependencies import (
     GetCurrentUserDep,
     GetCurrentUserOptionalDep,
     LikeRatelimitDep,
+    ReadRatelimitDep,
     SessionDep,
 )
 from app.schemas.post import (
@@ -37,6 +38,7 @@ posts_router = APIRouter(tags=["posts"])
 async def get_feed_posts(
     session: SessionDep,
     user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: UUID | None = None,
 ) -> PostPaginationOutput:
@@ -47,7 +49,10 @@ async def get_feed_posts(
     "/{post_id}", status_code=status.HTTP_200_OK, response_model=PostPublic
 )
 async def get_post(
-    session: SessionDep, post_id: UUID, user: GetCurrentUserOptionalDep
+    session: SessionDep,
+    post_id: UUID,
+    user: GetCurrentUserOptionalDep,
+    _: ReadRatelimitDep,
 ) -> PostPublic:
     return await get_post_service(session, post_id, user)
 
