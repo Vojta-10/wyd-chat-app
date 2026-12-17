@@ -19,6 +19,7 @@ wyd-backend/
 │   ├── repositories/      # DB queries only
 │   ├── services/          # business rules; raise domain exceptions, know nothing about HTTP
 │   ├── routes/v1/         # thin HTTP routers: parse → call service → return a schema
+│   ├── middleware/        # the global per-IP rate limit, in front of every route except /health
 │   ├── utils/             # DB error → domain error translation, shared validators, rate-limit keys and helper
 │   └── scripts/           # dev tools (print_ddl: show the DDL the models generate)
 ├── alembic/               # migrations (async env.py)

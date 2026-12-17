@@ -41,9 +41,12 @@ Organized by technical layer. Dependencies point one way only: `routes → servi
   | like + unlike | user | 30/min, 300/h | toggling: each round inserts and deletes a row |
   | block + unblock | user | 10/min, 100/h | the same, and each block also deletes likes. Its own counter, so likes can never use up the budget for blocking someone |
   | username change | user | 1/day | cycling through names to keep others from taking them |
+  | public reads: feed, post, profile, a user's posts | user when logged in | 60/min, shared by all four | scraping with one account, even from many IPs |
+  | the same four, logged out | IP | 100/min, shared by all four | scraping without an account |
   | everything except `/health` | IP | 600/min | floods, including paths that match no route (a middleware, so it runs before routing) |
 
-- **Keyed on the user after login.** An IP limit on normal actions would punish everyone behind one NAT. Creating posts has both, because new accounts are cheap.
+- **Keyed on the user after login.** An IP limit on normal actions would punish everyone behind one NAT. Creating posts has both, because new accounts are cheap. Logged-in reads don't count against the IP's logged-out budget, so one scraper on a campus network can't lock out the logged-in students there.
+- **Reads share one budget**, or a scraper would get four times as much by rotating endpoints. A missing, expired or garbage cookie counts as logged out.
 - **A failed username change is free.** The limit counts after the `UPDATE`, so a name that's already taken doesn't cost the day's only slot. Over the limit, the request fails and the transaction rolls the change back.
 
 - **Keys.** The email is stripped and lowercased exactly like the login lookup, and it's the same whether or not the account exists, so the limits don't reveal which emails are registered. IPv6 clients are keyed on their `/64` network (one home connection owns all of it); an IPv4-mapped address counts as the IPv4 inside it.

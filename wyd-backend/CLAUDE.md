@@ -45,7 +45,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), `app/middleware/` (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Docs layout (decided 2026-12-16):** `README.md` is the compact front page (pitch, try it, highlights, architecture diagram, quick start, status, top 5 gaps). The depth lives in `docs/`: `api.md` (endpoints, request rules, profile fields), `design.md` (design notes, one section per area), `security.md` (threats → defences → tests, plus the full known-gaps table), `development.md` (setup, tests, configuration, layout) and `deployment.md`. New design notes go into `design.md`, not the README. Docs describe the current state; dated history belongs in commits and specs.
 
@@ -167,8 +167,14 @@ The design below was worked out on 2026-12-07 (H1 step 3). It replaces the earli
     - **The `429` response:** one generic body for every limit, never naming which limit was hit or anything about the account. It does carry `Retry-After`. Hiding the wait wouldn't protect anything, because an attacker can find it by probing and the limits are in the public repo (Kerckhoffs's principle). Showing it helps real users, and the F1 frontend can display "try again in N s".
     - **`X-Real-IP` missing in production:** this can only happen if Railway's edge changed, because every public request passes through it and `/health` is excluded. The client gets a generic `500` that doesn't mention the header. The app logs a distinct `error`-level line, which works as an alarm that Railway's behaviour has changed.
     - **Tests:** a fresh limiter on `app.state` per test (`rate_limiter` fixture); `time-machine` moves `time.time()` for the windows (not `monotonic`, so the event loop keeps running; Postgres's `now()` doesn't move); the race test pauses inside the limiter's `test()` so ignoring a `hit()` result turns it red.
-  - *Next branch (planned):* per-user limits on creating posts and likes, per-IP limits on public reads (feed, user posts, public profiles), and maybe a global baseline (a middleware).
-- Message send rate per WebSocket connection; post and like rate per user.
+  - *Second branch, built 2026-12-16/17 (`feat/rate-limits-content`). Create post user 5/min + 50/day and IP 60/h; like + unlike user 30/min + 300/h; block + unblock user 10/min + 100/h; username change user 1/day; public reads user 60/min or, logged out, IP 100/min; global baseline IP 600/min:*
+    - **Global baseline:** a pure ASGI middleware, so it also covers paths that match no route. Inside `CORSMiddleware` (preflights aren't counted), excludes `/health`, passes `websocket` and `lifespan` scopes through (what a WS handshake should do is an M3 decision).
+    - **Test-then-hit lives in one function**, `rate_limit_test_raise_hit`; use it whenever more than one limit applies to a request. A single limit needs only `rate_limit_hit_raise_if_too_many`.
+    - **The email + IP key is built only in `email_ip_identifiers`:** the login limit and the clear after a successful login must use the same order.
+    - **Writes are keyed on the user** and run after authentication. Block + unblock have their own counter, so likes can never use up the budget for a safety action. Writes the handler rejects still use a slot.
+    - **Username change:** `hit()` runs in the service after the flushed `UPDATE`, so a taken name is free (a hit can't be undone); over the limit the raise rolls the `UPDATE` back.
+    - **Public reads share one budget per key.** A missing or defective cookie counts as logged out.
+- *Planned (M3):* message send rate per WebSocket connection.
 
 **WebSockets [M3]**
 - Validate the `Origin` header on the handshake (Cross-Site WebSocket Hijacking).
@@ -224,8 +230,8 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - *deferred to M5 (decided 2026-12-10):* password change and revoking all sessions on it. A logged-in change only needs re-authentication with the current password, not email. It's deferred so that it's built together with M5's step-up auth, email verification and password reset (which does need email). Until then there's no endpoint, so no hole: just a missing feature (known gaps in `docs/security.md`).
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
    - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
-   - per-user limits on posts and likes, per-IP limits on public reads, maybe a global baseline ← **next** (second rate-limits branch)
-   - security headers, TrustedHost, and a body size limit
+   - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
+   - security headers, TrustedHost, and a body size limit ← **next**
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.
@@ -234,6 +240,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
 ### F1: Frontend foundation → `v0.4.0` (demo: a real UI)
 - **Build:** start `wyd-frontend/` (React + Vite + TS; write its own CLAUDE.md first) with login/register, profile, feed, posting, and likes. It calls the API with `credentials: "include"` and sends the CSRF header. Deploy it as a static site.
 - **Key lesson:** the **same-site cookie problem** (see Security → Cookies). Decided (2026-11-22): use Vite's dev proxy locally and a cheap custom domain (~$10/yr) for the deploy. The Go reverse proxy comes right after the MVP (see **RP** below). Set this up *before* debugging why login "doesn't work".
+- **Open question for the frontend (found 2026-12-17):** the public reads never return `401`. With an expired access token they answer `200` as if logged out: no `is_liked`, no `logged-in` posts, and counted on the IP's budget. So "refresh on `401`" doesn't trigger there. The frontend has to refresh before the token expires, or notice that it expected to be logged in. A `429` is not that signal: it should wait for `Retry-After`.
 - After F1, disable `/docs` in production.
 
 ### M3: Realtime DMs → `v0.5.0` (demo: two browsers chatting live)
