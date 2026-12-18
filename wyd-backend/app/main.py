@@ -4,12 +4,14 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy import select
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from app.core.config import get_settings
-from app.core.constants import CSRF_HEADER_NAME
+from app.core.constants import BODY_LIMIT, CSRF_HEADER_NAME
 from app.core.exceptions import (
     BlockSelfError,
     EmailAlreadyRegistered,
@@ -56,8 +58,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan, dependencies=[Depends(csrf_custom_header_validation)])
-
+app.add_middleware(RequestBodyLimitMiddleware, max_body_size=BODY_LIMIT)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().ALLOWED_HOSTS)
 app.add_middleware(BaselineRateLimitMiddleware)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -66,6 +70,8 @@ app.add_middleware(
     # Without it, our own frontend's preflight for the CSRF header would fail.
     allow_headers=[CSRF_HEADER_NAME],
 )
+
+# Slot for security headers middleware
 
 app.add_exception_handler(InvalidCredentials, invalid_credentials_handler)
 app.add_exception_handler(EmailAlreadyRegistered, email_already_registered_handler)

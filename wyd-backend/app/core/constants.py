@@ -56,6 +56,8 @@ PUBLIC_READ_IP_LIMIT: Final = RateLimitItemPerMinute(100, namespace="public-read
 # The same for every limit, so a 429 never reveals which one was hit.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 
+BODY_LIMIT: Final = 10 * 1024
+
 
 class CookieOptions(TypedDict):
     secure: bool
