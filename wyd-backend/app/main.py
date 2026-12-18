@@ -42,6 +42,7 @@ from app.core.exceptions import (
 from app.db.engine import initialize
 from app.dependencies import SessionDep, csrf_custom_header_validation
 from app.middleware.baseline_rate_limit import BaselineRateLimitMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routes.v1.auth_route import auth_router
 from app.routes.v1.posts_route import posts_router
 from app.routes.v1.sessions_route import sessions_router
@@ -57,7 +58,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan, dependencies=[Depends(csrf_custom_header_validation)])
+app = FastAPI(
+    lifespan=lifespan,
+    dependencies=[Depends(csrf_custom_header_validation)],
+    redoc_url=None,
+)
 app.add_middleware(RequestBodyLimitMiddleware, max_body_size=BODY_LIMIT)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().ALLOWED_HOSTS)
 app.add_middleware(BaselineRateLimitMiddleware)
@@ -71,7 +76,7 @@ app.add_middleware(
     allow_headers=[CSRF_HEADER_NAME],
 )
 
-# Slot for security headers middleware
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.add_exception_handler(InvalidCredentials, invalid_credentials_handler)
 app.add_exception_handler(EmailAlreadyRegistered, email_already_registered_handler)

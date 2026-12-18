@@ -56,7 +56,22 @@ PUBLIC_READ_IP_LIMIT: Final = RateLimitItemPerMinute(100, namespace="public-read
 # The same for every limit, so a 429 never reveals which one was hit.
 RATE_LIMITED_MESSAGE: Final = "Too many requests. Try again later."
 
-BODY_LIMIT: Final = 10 * 1024
+BODY_LIMIT: Final = 16 * 1024
+
+# Swagger's inline startup script on /docs, base64 SHA-256. A test fails if it changes.
+DOCS_SCRIPT_SHA256: Final = "QOOQu4W1oxGqd2nbXbxiA1Di6OHQOLQD+o+G9oWL8YY="
+SWAGGER_CDN: Final = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5"
+
+API_CSP: Final = "default-src 'none'; frame-ancestors 'none'"
+DOCS_CSP: Final = (
+    "default-src 'none'; "
+    f"script-src {SWAGGER_CDN}/swagger-ui-bundle.js 'sha256-{DOCS_SCRIPT_SHA256}'; "
+    f"style-src {SWAGGER_CDN}/swagger-ui.css; "
+    "img-src 'self' data: https://fastapi.tiangolo.com/img/favicon.png; "
+    f"connect-src 'self' {SWAGGER_CDN}/swagger-ui.css.map; "
+    "frame-ancestors 'none'"
+)
+HSTS: Final = "max-age=63072000; includeSubDomains"
 
 
 class CookieOptions(TypedDict):
