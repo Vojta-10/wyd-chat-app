@@ -45,7 +45,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (H1: security headers, request ID, body size limit), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit, security headers), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (M6: request ID), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Docs layout (decided 2026-12-16):** `README.md` is the compact front page (pitch, try it, highlights, architecture diagram, quick start, status, top 5 gaps). The depth lives in `docs/`: `api.md` (endpoints, request rules, profile fields), `design.md` (design notes, one section per area), `security.md` (threats → defences → tests, plus the full known-gaps table), `development.md` (setup, tests, configuration, layout) and `deployment.md`. New design notes go into `design.md`, not the README. Docs describe the current state; dated history belongs in commits and specs.
 
@@ -135,8 +135,10 @@ The design below was worked out on 2026-12-07 (H1 step 3).
 - **Same-site gotcha (F1):** `SameSite` cookies are only sent if the frontend and API are on the *same site*. `wyd.pages.dev` → `wyd-api.onrender.com` is cross-site, and login silently breaks. Fix it with a custom domain (`app.example.com` + `api.example.com`) or a reverse proxy. This is a key lesson.
 
 **HTTP hardening [H1]**
-- Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, `frame-ancestors 'none'`.
+- Security-headers middleware: CSP, HSTS, `X-Content-Type-Options: nosniff`, Referrer-Policy, `frame-ancestors 'none'`. *Deferred to F1:* Permissions-Policy (nothing on a JSON API uses browser features).
+  - *Built 2026-12-18 (`feat/security-headers`):* CSP `default-src 'none'; frame-ancestors 'none'` on the API and a hash-based CSP for Swagger's `/docs`; `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; HSTS 2 years with `includeSubDomains`, no `preload`, production only; a route's own `Cache-Control` is kept; `/redoc` off. Order, outermost first: headers → CORS → global rate limit → TrustedHost → body limit. Details in `docs/design.md`.
 - `TrustedHostMiddleware`, a request body size limit, and correct client IPs behind the platform proxy (uvicorn `--proxy-headers` / `--forwarded-allow-ips`, needed for rate limiting).
+  - *Built 2026-12-18:* `ALLOWED_HOSTS` validated at startup (allowlist regex, never empty) (production: the Railway domain + `healthcheck.railway.app`); Starlette's `RequestBodyLimitMiddleware` at 16 KB (FastAPI 0.162 drops Starlette's `max_body_size` app setting, so it's added as a middleware).
   - `parse_ip_address` checks only the *format*, with `ipaddress`: it accepts a single host address and turns everything else into `None`: garbage, a CIDR range (`INET` would accept it and store a network) and an IPv6 zone id (`ipaddress` accepts it, `INET` rejects it).
   - *Measured 2026-12-12* (temporary logging probe on production): Railway's edge overwrites a client-sent `X-Real-IP` and replaces a client-sent `X-Forwarded-For` with `<real IP>, <Railway hop>`, with the header sent twice and over HTTP/1.1 too. On 2026-11-14 a fake `X-Forwarded-For` still got through, so Railway's undocumented `X-Forwarded-For` handling has changed at least once. Details in `docs/deployment.md`.
   - *Decided 2026-12-12, built 2026-12-15:* `get_valid_client_ip` reads `X-Real-IP`, the only client-IP header Railway documents (a contract, not an observation). In production the header is required: missing, or not a single host address → a generic `500` and one `error` log line (fail closed, no silent fallback to a spoofable source). In dev the header is ignored and the IP is `request.client.host`, so a bad IP is stored as `NULL` only in dev. It's the single source of the client IP for every feature (sessions list, rate limits). `--forwarded-allow-ips="*"` stays, because uvicorn still needs `X-Forwarded-Proto` for correct `https` redirects.
@@ -231,7 +233,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ CSRF (2026-12-11): required custom header on unsafe methods + CORS allowlist validated at startup; signed token and Fetch Metadata deferred to RP
    - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
    - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
-   - security headers, TrustedHost, and a body size limit ← **next**
+   - ✅ security headers, TrustedHost, and a body size limit (2026-12-18, `feat/security-headers`: see Security → HTTP hardening)
    - the HIBP breached-password check
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.

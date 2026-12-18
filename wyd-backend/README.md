@@ -58,7 +58,7 @@ The tests need only Docker: `docker compose up -d && uv run pytest`. Details, co
 
 ## Status
 
-H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection and rate limits (auth, writes, public reads and a global per-IP baseline). Next: security headers, a breached-password check, and CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
+H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check and a request body limit. Next: a breached-password check and CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
 ## Known gaps (top 5)
 

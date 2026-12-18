@@ -6,13 +6,16 @@ from pytest import mark, raises
 from app.core.config import Settings
 
 
-def _settings(environment: str, origins: list[str]) -> Settings:
+def _settings(
+    environment: str, origins: list[str], hosts: list[str] | None = None
+) -> Settings:
     # _env_file=None keeps the real .env out.
     values: dict[str, Any] = {
         "DATABASE_URL_POOLING": "postgresql+asyncpg://u:p@localhost:5433/db",
         "DATABASE_URL_NO_POOLING": "postgresql+asyncpg://u:p@localhost:5433/db",
         "ENVIRONMENT": environment,
         "CORS_ORIGINS": origins,
+        "ALLOWED_HOSTS": hosts if hosts is not None else ["localhost"],
         "JWT_SECRET": "x" * 43,
         "JWT_ACCESS_TOKEN_LIFETIME": 10,
         "REFRESH_TOKEN_GRACE_WINDOW": 10,
@@ -104,3 +107,64 @@ def test_cors_origins_accepts_empty_list(environment: str) -> None:
     settings = _settings(environment, [])
 
     assert settings.CORS_ORIGINS == []
+
+
+@mark.parametrize("environment", ["dev", "prod"])
+@mark.parametrize(
+    "host",
+    [
+        "*",
+        "*.example.com",
+        "https://example.com",
+        "example.com:8000",
+        "example.com/path",
+        "localhost, 127.0.0.1",
+        "local host",
+        " example.com",
+        "",
+        "bücher.example",
+    ],
+    ids=[
+        "wildcard",
+        "wildcard-subdomain",
+        "scheme",
+        "port",
+        "path",
+        "comma-joined",
+        "inner-whitespace",
+        "leading-whitespace",
+        "empty-string",
+        "unicode-host",
+    ],
+)
+def test_allowed_hosts_rejects_non_plain_host(environment: str, host: str) -> None:
+    with raises(ValidationError) as exc:
+        _settings(environment, [], ["example.com", host])
+
+    assert "Invalid host value" in exc.value.errors()[0]["msg"]
+
+
+@mark.parametrize("environment", ["dev", "prod"])
+def test_allowed_hosts_rejects_empty_list(environment: str) -> None:
+    with raises(ValidationError) as exc:
+        _settings(environment, [], [])
+
+    assert "must not be an empty list" in exc.value.errors()[0]["msg"]
+
+
+@mark.parametrize("environment", ["dev", "prod"])
+@mark.parametrize(
+    "host",
+    [
+        "localhost",
+        "127.0.0.1",
+        "healthcheck.railway.app",
+        "wyd-chat.up.railway.app",
+        "xn--bcher-kva.example",
+    ],
+    ids=["localhost", "ipv4", "railway-healthcheck", "railway-domain", "punycode"],
+)
+def test_allowed_hosts_accepts_plain_host(environment: str, host: str) -> None:
+    settings = _settings(environment, [], [host])
+
+    assert settings.ALLOWED_HOSTS == [host]
