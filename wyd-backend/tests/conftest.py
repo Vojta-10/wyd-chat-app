@@ -44,6 +44,8 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["DATABASE_URL_POOLING"] = db_url
     os.environ["DATABASE_URL_NO_POOLING"] = db_url
     os.environ["TLS"] = "false"
+    # The test client sends Host: 127.0.0.1; independent of the local .env.
+    os.environ["ALLOWED_HOSTS"] = '["localhost", "127.0.0.1"]'
     # get_settings may already be cached from imports, before the env vars above.
     get_settings.cache_clear()
     settings = get_settings()

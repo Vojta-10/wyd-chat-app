@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Final, Literal, Self
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
     DATABASE_URL_NO_POOLING: SecretStr
     ENVIRONMENT: Literal["dev", "prod"]
     CORS_ORIGINS: list[str]
+    ALLOWED_HOSTS: list[str]
     JWT_SECRET: SecretStr = Field(min_length=43)
     JWT_ACCESS_TOKEN_LIFETIME: int = Field(ge=5, le=15)
     TLS: bool = True
@@ -31,6 +33,15 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=f"{Path(__file__).parents[2]}/.env", extra="ignore"
     )
+
+    @model_validator(mode="after")
+    def correct_allowed_hosts(self) -> Self:
+        if not self.ALLOWED_HOSTS:
+            raise ValueError("Allowed hosts must not be an empty list")
+        for host in self.ALLOWED_HOSTS:
+            if not re.fullmatch(r"[a-z0-9.-]+", host):
+                raise ValueError(f"Invalid host value: {host!r}")
+        return self
 
     @model_validator(mode="after")
     def correct_cors_origins(self) -> Self:
