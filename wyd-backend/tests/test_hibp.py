@@ -1,3 +1,4 @@
+import gzip
 from collections.abc import Callable
 
 from httpx import ConnectError, Request, Response, TimeoutException
@@ -161,4 +162,33 @@ async def test_hibp_unparseable_body_raises_connection_error(
 ) -> None:
     client = hibp_client(handler=respond_with(text))
     with raises(ClientConnectionError):
+        await hibp_lookup(client, SecretStr(PWD))
+
+
+# httpx unpacks gzip itself: a corrupt body raises DecodingError, not a TransportError.
+async def test_hibp_corrupt_gzip_body_raises_connection_error(
+    hibp_client: HIBPClientFactory,
+) -> None:
+    def handler(request: Request) -> Response:
+        return Response(
+            status_code=200,
+            headers={"Content-Encoding": "gzip"},
+            content=b"not gzip at all",
+        )
+
+    client = hibp_client(handler=handler)
+    with raises(ClientConnectionError):
+        await hibp_lookup(client, SecretStr(PWD))
+
+
+async def test_hibp_valid_gzip_body_is_read(hibp_client: HIBPClientFactory) -> None:
+    def handler(request: Request) -> Response:
+        return Response(
+            status_code=200,
+            headers={"Content-Encoding": "gzip"},
+            content=gzip.compress(hibp_response[5:].encode()),
+        )
+
+    client = hibp_client(handler=handler)
+    with raises(CompromisedPassword):
         await hibp_lookup(client, SecretStr(PWD))

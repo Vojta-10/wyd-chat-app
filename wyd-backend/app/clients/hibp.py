@@ -2,7 +2,7 @@ import re
 from hashlib import sha1
 from logging import getLogger
 
-from httpx import AsyncClient, TimeoutException, TransportError
+from httpx import AsyncClient, RequestError, TimeoutException
 from pydantic import SecretStr
 
 from app.core.constants import HIBP_RANGE_URL, HIBP_TIMEOUT_SECONDS, HIBP_USER_AGENT
@@ -49,7 +49,7 @@ async def hibp_lookup(client: AsyncClient, password: SecretStr) -> None:
             raise ClientConnectionError({"detail": "Empty body"})
         if hexdigest[5:].upper() in matches:
             raise CompromisedPassword()
-    except (TransportError, ClientConnectionError) as e:
+    except (RequestError, ClientConnectionError) as e:
         if isinstance(e, TimeoutException):
             hibp_logger.warning(msg="HIBP request timed out", exc_info=e)
             raise RequestTimeout() from e
