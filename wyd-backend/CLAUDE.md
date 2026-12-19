@@ -287,6 +287,7 @@ Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026
 - **Mutation testing in CI** (2026-12-16, coverage discussion): `mutmut` or similar, to automate the hand-made mutations used to prove tests can fail. Coverage only shows what never ran.
 - **Partial unique index "one live refresh token per session"** (2026-12-09, considered): `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB enforces it even if a future code path forgets the conditional `UPDATE`.
 - **Conditional like insert** (M2 known gap): `INSERT … SELECT … WHERE NOT EXISTS (block)` to close the like-vs-block race.
+- **Warn on login when the password is breached** (2026-12-19, HIBP design): check the password against HIBP after a successful login and return a flag so the frontend can warn the user. Parked because the user can't act on it before password change exists (M5), it adds an outbound call to every login, and it would have to fail open (never block a login when HIBP is down). Best built together with M5's password change.
 - **Emoji ZWJ sequences in display text** (M1 known limitation): allow U+200D only inside valid emoji sequences (needs an emoji-sequence parser).
 
 ## Testing conventions (from H1)
