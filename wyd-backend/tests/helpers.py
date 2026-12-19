@@ -1,6 +1,7 @@
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha1
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
@@ -27,6 +28,9 @@ from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
 HIBP_HASH_RETURN = "2d2cca8d25206dc8a50491bd085b416bb80:5"
+PWD = "password1233"
+PWD_HASH = sha1(PWD.encode(), usedforsecurity=False)
+hibp_response = f"{PWD_HASH.hexdigest()}:5"
 
 # httpx's json= can't encode it: send json.dumps(payload) as content instead.
 LONE_SURROGATE = "\ud800"
@@ -42,6 +46,14 @@ def default_handler(request: Request) -> Response:
         status_code=200,
         text=(HIBP_HASH_RETURN),
     )
+
+
+def recording_handler(requests: list[Request]) -> Callable[[Request], Response]:
+    def handler(request: Request) -> Response:
+        requests.append(request)
+        return default_handler(request)
+
+    return handler
 
 
 @dataclass

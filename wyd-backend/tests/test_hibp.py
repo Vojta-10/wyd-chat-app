@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from hashlib import sha1
 
 from httpx import ConnectError, Request, Response, TimeoutException
 from pydantic import SecretStr
@@ -16,11 +15,14 @@ from app.core.exceptions import (
     CompromisedPassword,
     RequestTimeout,
 )
-from tests.helpers import HIBP_HASH_RETURN, HIBPClientFactory
+from tests.helpers import (
+    HIBP_HASH_RETURN,
+    PWD,
+    PWD_HASH,
+    HIBPClientFactory,
+    hibp_response,
+)
 
-PWD = "password1233"
-PWD_HASH = sha1(PWD.encode(), usedforsecurity=False)
-hibp_response = f"{PWD_HASH.hexdigest()}:5"
 PWD_SUFFIX = PWD_HASH.hexdigest()[5:]
 
 
