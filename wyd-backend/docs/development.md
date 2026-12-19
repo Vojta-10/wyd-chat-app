@@ -17,6 +17,7 @@ wyd-backend/
 │   ├── models/            # SQLAlchemy ORM models
 │   ├── schemas/           # Pydantic request/response models (Create / Login / Patch / Public / Self / Summary)
 │   ├── repositories/      # DB queries only
+│   ├── clients/           # calls to outside HTTP services (HIBP); map transport errors to domain exceptions
 │   ├── services/          # business rules; raise domain exceptions, know nothing about HTTP
 │   ├── routes/v1/         # thin HTTP routers: parse → call service → return a schema
 │   ├── middleware/        # the global per-IP rate limit, in front of every route except /health
@@ -59,6 +60,8 @@ uv run pytest --cov=app --cov-branch   # line + branch coverage report
 ```
 
 `TEST_DATABASE_URL` in `.env` must point at `db_testing` on localhost; `tests/conftest.py` refuses to start otherwise, so a typo can't wipe a real database. The schema is built with Alembic (the triggers don't exist in `create_all`), and each test runs in a transaction that is rolled back.
+
+No test reaches the network: every test gets a fake HIBP (the `hibp_client` fixture puts an `httpx.MockTransport` client on `app.state`), and a test that needs another HIBP answer passes its own handler to the fixture.
 
 Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks and strict mypy (the same hooks run on every commit).
 

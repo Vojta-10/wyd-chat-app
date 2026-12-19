@@ -19,8 +19,9 @@ The backend of **WYD**: a REST API for a social app with accounts, profiles, pos
 - **Sessions you can kill instantly.** Rotating refresh tokens with reuse detection; revoking a device works on its next request. [→](docs/design.md#sessions-and-refresh-tokens)
 - **Rate limits without lockouts.** Stacked windows that back off, where refused attempts cost nothing, proven by a concurrency test. [→](docs/design.md#rate-limits)
 - **CSRF protection a new route can't forget.** One global check, backed by a CORS allowlist validated at startup. [→](docs/design.md#csrf-and-cors)
+- **Breached passwords refused, the password never shared.** Register checks HIBP with a 5-character hash prefix and fails closed if HIBP can't answer. [→](docs/design.md#breached-passwords-hibp)
 - **The database guards the invariants.** Unique indexes instead of racy checks, idempotent likes, trigger-kept counters, blocks inside the SQL. [→](docs/design.md#posts-likes-and-feed)
-- **Tested like it matters.** 480+ tests against a real Postgres with 98% line and branch coverage, authorization-negative tests for every endpoint, and an AI-assisted adversarial review with proof-of-concept tests before each merge. [→](docs/security.md)
+- **Tested like it matters.** 650+ tests against a real Postgres with 98% line and branch coverage, authorization-negative tests for every endpoint, and an AI-assisted adversarial review with proof-of-concept tests before each merge. [→](docs/security.md)
 
 ## Architecture
 
@@ -33,8 +34,10 @@ flowchart LR
         deps["Dependencies<br/>CSRF check, auth, client IP, rate limits"] --> routes["Routes<br/>parse, return schemas"]
         routes --> services["Services<br/>business rules, authorization"]
         services --> repos["Repositories<br/>SQL only"]
+        services --> clients["Clients<br/>outside HTTP APIs"]
     end
     repos -->|"TLS, verified"| db[("PostgreSQL on Neon")]
+    clients -->|"HTTPS, 5-char hash prefix"| hibp[("HIBP Pwned Passwords")]
     mw -.-> limiter
     deps -.-> limiter[("In-memory<br/>rate-limit counters")]
 ```
@@ -43,7 +46,7 @@ Dependencies point one way: `routes → services → repositories → models`. S
 
 ## Stack
 
-Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits` · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks.
+Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits`, httpx · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks.
 
 ## Quick start
 
@@ -58,7 +61,7 @@ The tests need only Docker: `docker compose up -d && uv run pytest`. Details, co
 
 ## Status
 
-H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check and a request body limit. Next: a breached-password check and CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
+H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. Next: CI. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
 ## Known gaps (top 5)
 

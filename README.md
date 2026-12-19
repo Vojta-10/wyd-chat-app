@@ -1,6 +1,6 @@
 # WYD
 
-A social and chat app built milestone by milestone as a learning and portfolio project, with security as the main focus. **Today:** a deployed REST API for accounts, profiles, posts, likes, a feed and blocking, hardened with server-side sessions, CSRF protection and rate limiting. **Next:** a React frontend, then real-time 1:1 and group chat with image sharing.
+A social and chat app built milestone by milestone as a learning and portfolio project, with security as the main focus. **Today:** a deployed REST API for accounts, profiles, posts, likes, a feed and blocking, hardened with server-side sessions, CSRF protection, rate limiting and a breached-password check. **Next:** a React frontend, then real-time 1:1 and group chat with image sharing.
 
 **Live API:** https://wyd-chat.up.railway.app · [Swagger UI](https://wyd-chat.up.railway.app/docs) · [Try it in 2 minutes](wyd-backend/README.md#try-it-2-minutes)
 
@@ -10,7 +10,8 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 - Rate limits that back off instead of locking users out, proven by concurrency tests
 - One global CSRF check plus a CORS allowlist validated at startup
 - Invariants enforced in PostgreSQL: unique indexes, triggers, `CHECK` constraints, keyset pagination
-- 480+ tests against a real database (98% line and branch coverage), and an AI-assisted adversarial review with proof-of-concept tests before every merge
+- Breached passwords refused at register via HIBP's k-anonymity API, without the password ever leaving the server
+- 650+ tests against a real database (98% line and branch coverage), and an AI-assisted adversarial review with proof-of-concept tests before every merge
 
 ## Repository layout
 
