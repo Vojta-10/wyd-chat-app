@@ -27,7 +27,7 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 | Walking skeleton: config, database, health check, first deploy | ✅ | v0.0.1 |
 | Accounts: register, login, profiles | ✅ | v0.1.0 |
 | Social: posts, likes, feed, blocking | ✅ | v0.2.0 |
-| Hardening: tests, sessions, CSRF, rate limits, security headers, CI | 🚧 in progress | v0.3.0 |
+| Hardening: tests, sessions, CSRF, rate limits, security headers, breached-password check, CI | 🚧 in progress | v0.3.0 |
 | Frontend (React + Vite + TypeScript) | planned | v0.4.0 |
 | Real-time direct messages (WebSockets) | planned | v0.5.0 |
 | Group chats and image uploads: **MVP** | planned | v1.0.0 |

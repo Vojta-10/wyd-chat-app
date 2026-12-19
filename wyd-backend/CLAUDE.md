@@ -225,7 +225,7 @@ M0 walking skeleton (`v0.0.1`), M1 accounts (`v0.1.0`) and M2 social (`v0.2.0`) 
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:
 1. ✅ **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
 2. ✅ **Tests:** pytest + Docker Postgres. Every `TODO(test)` turned into a real test, including authz-negative and validation-negative tests.
-3. **Auth hardening** (in progress):
+3. ✅ **Auth hardening** (done 2026-12-19; password change deferred to M5):
    - ✅ a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - ✅ a sessions list (+ revoking one session) and "log out all devices"
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
