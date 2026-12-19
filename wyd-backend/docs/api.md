@@ -15,7 +15,7 @@ The live, always-current reference is Swagger UI at [`/docs`](https://wyd-chat.u
 
 | Endpoint | Auth | What it does |
 |---|---|---|
-| `POST /v1/auth/register` | – | Create an account (email, username, password). Returns a summary: id, username, join date |
+| `POST /v1/auth/register` | – | Create an account (email, username, password). Returns a summary: id, username, join date. `400` if the password appears in a known data breach (checked with HIBP, [design](design.md#breached-passwords-hibp)); `503` (HIBP unreachable or gave an unusable answer) or `504` (HIBP timed out) if that check can't run, and then no account is created: try again later |
 | `POST /v1/auth/login` | – | Check email + password, start a new session and set both cookies (access + refresh). Also revokes this browser's previous session, if its refresh cookie belongs to you. Returns your public profile. `403` for a deactivated account |
 | `POST /v1/auth/refresh` | refresh cookie | Rotate the refresh token and issue a new access token (both cookies reset), `204`. `401` if the token is missing, unknown, expired, revoked, or was already rotated (inside the grace window: just `401`; after it: reuse, so the whole session is revoked). `403` for a deactivated account |
 | `POST /v1/auth/logout` | – | Revoke this browser's session (from its refresh cookie, if any) and delete both cookies. Always succeeds |

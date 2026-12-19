@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from httpx import AsyncClient
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy import select
@@ -14,6 +15,8 @@ from app.core.config import get_settings
 from app.core.constants import BODY_LIMIT, CSRF_HEADER_NAME
 from app.core.exceptions import (
     BlockSelfError,
+    ClientConnectionError,
+    CompromisedPassword,
     EmailAlreadyRegistered,
     GenericServerError,
     InactiveAccount,
@@ -21,11 +24,14 @@ from app.core.exceptions import (
     InvalidToken,
     PostForbiddenToAccess,
     PostNotFound,
+    RequestTimeout,
     SessionNotFoundError,
     TooManyRequests,
     UsernameTaken,
     UserNotFound,
     block_self_error_handler,
+    client_connection_error_handler,
+    compromised_password_error_handler,
     email_already_registered_handler,
     generic_server_error_handler,
     inactive_account_handler,
@@ -33,6 +39,7 @@ from app.core.exceptions import (
     invalid_token_handler,
     post_forbidden_to_access_handler,
     post_not_found_handler,
+    request_timeout_error_handler,
     session_not_found_error_handler,
     too_many_requests_error_handler,
     user_not_found_handler,
@@ -54,8 +61,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     engine, session_factory = await initialize()
     app.state.rate_limiter = MovingWindowRateLimiter(MemoryStorage())
     app.state.session_factory = session_factory
+    app.state.client = AsyncClient()
     yield
     await engine.dispose()
+    await app.state.client.aclose()
 
 
 app = FastAPI(
@@ -91,6 +100,9 @@ app.add_exception_handler(SessionNotFoundError, session_not_found_error_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(GenericServerError, generic_server_error_handler)
 app.add_exception_handler(TooManyRequests, too_many_requests_error_handler)
+app.add_exception_handler(RequestTimeout, request_timeout_error_handler)
+app.add_exception_handler(CompromisedPassword, compromised_password_error_handler)
+app.add_exception_handler(ClientConnectionError, client_connection_error_handler)
 
 
 @app.get("/")

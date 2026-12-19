@@ -1,10 +1,11 @@
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha1
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Request, Response
 from jwt import encode
 from limits import RateLimitItem
 from limits.aio.strategies import MovingWindowRateLimiter
@@ -26,6 +27,10 @@ from app.models.user_block import UserBlock
 from app.schemas.post import PostPublic
 
 TEST_PASSWORD = "secret123123"
+HIBP_HASH_RETURN = "2d2cca8d25206dc8a50491bd085b416bb80:5"
+PWD = "password1233"
+PWD_HASH = sha1(PWD.encode(), usedforsecurity=False)
+hibp_response = f"{PWD_HASH.hexdigest()}:5"
 
 # httpx's json= can't encode it: send json.dumps(payload) as content instead.
 LONE_SURROGATE = "\ud800"
@@ -34,6 +39,21 @@ JSON_HEADERS = {"Content-Type": "application/json"}
 type PostFactory = Callable[[UserResponse], Coroutine[Any, Any, PostPublic]]
 type SessionFactory = async_sessionmaker[AsyncSession]
 type PostType = tuple[PostPublic, UserResponse]
+
+
+def default_handler(request: Request) -> Response:
+    return Response(
+        status_code=200,
+        text=(HIBP_HASH_RETURN),
+    )
+
+
+def recording_handler(requests: list[Request]) -> Callable[[Request], Response]:
+    def handler(request: Request) -> Response:
+        requests.append(request)
+        return default_handler(request)
+
+    return handler
 
 
 @dataclass
@@ -61,6 +81,12 @@ CSRF_HEADERS = {CSRF_HEADER_NAME: "1"}
 class ClientFactory(Protocol):
     def __call__(
         self, *, client_host: str = "127.0.0.1", csrf_header: bool = True
+    ) -> AsyncClient: ...
+
+
+class HIBPClientFactory(Protocol):
+    def __call__(
+        self, *, handler: Callable[[Request], Response] = default_handler
     ) -> AsyncClient: ...
 
 

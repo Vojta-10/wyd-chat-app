@@ -1,11 +1,29 @@
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Sequence
 from typing import Any
 
+from httpx import ConnectError, ReadTimeout, Request, Response
+from limits.aio.strategies import MovingWindowRateLimiter
 from pytest import MonkeyPatch, mark, raises
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser
+from app.core.constants import REGISTER_IP_LIMIT
+from app.core.security import hash_password
+from app.models.user import User
+from tests.helpers import (
+    JSON_HEADERS,
+    LONE_SURROGATE,
+    PWD,
+    TEST_PASSWORD,
+    ClientFactory,
+    HIBPClientFactory,
+    LoginUser,
+    fill,
+    hibp_response,
+    recording_handler,
+)
 
 
 async def test_auth_register_happy_path(create_client: ClientFactory) -> None:
@@ -171,3 +189,196 @@ async def test_auth_register_reserved_username_422(
     assert response.json()["detail"][0]["type"] == "value_error"
     assert response.json()["detail"][0]["loc"] == ["body", "username"]
     assert response.json()["detail"][0]["msg"] == "Value error, Reserved username"
+
+
+async def test_auth_register_compromised_password(
+    create_client: ClientFactory,
+    monkeypatch: MonkeyPatch,
+    hibp_client: HIBPClientFactory,
+    session: AsyncSession,
+) -> None:
+    def handler(request: Request) -> Response:
+        return Response(status_code=200, text=hibp_response[5:])
+
+    hibp_client(handler=handler)
+    client = create_client()
+    called_times = 0
+
+    original_hash = hash_password
+
+    async def spy(plain_password: str) -> str:
+        nonlocal called_times
+        called_times += 1
+        return await original_hash(plain_password=plain_password)
+
+    monkeypatch.setattr("app.services.auth.hash_password", spy)
+
+    response = await client.post(
+        "/v1/auth/register",
+        json={
+            "email": "vojta123@example.com",
+            "password": PWD,
+            "username": "vojtavojta123",
+        },
+    )
+    assert response.status_code == 400
+    assert (
+        response.json()["detail"]
+        == "Given password was found on a list of compromised passwords."
+    )
+
+    second_call = await client.post(
+        "/v1/auth/register",
+        json={
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+            "username": "vojtavojta123",
+        },
+    )
+    assert second_call.status_code == 201
+
+    assert await session.scalar(select(func.count()).select_from(User)) == 1
+
+    assert called_times == 1
+
+
+def hibp_times_out(request: Request) -> Response:
+    raise ReadTimeout("timed out", request=request)
+
+
+def hibp_refuses_connection(request: Request) -> Response:
+    raise ConnectError("connection refused", request=request)
+
+
+def hibp_answers_503(request: Request) -> Response:
+    return Response(status_code=503, text="Service Unavailable")
+
+
+@mark.parametrize(
+    "handler, status_code, detail",
+    [
+        (hibp_times_out, 504, "Request timed out. Try again."),
+        (hibp_refuses_connection, 503, "Something went wrong. Try again."),
+        (hibp_answers_503, 503, "Something went wrong. Try again."),
+    ],
+    ids=["timeout", "connection-refused", "hibp-503"],
+)
+async def test_auth_register_hibp_unavailable_fails_closed_no_hash_no_row(
+    create_client: ClientFactory,
+    hibp_client: HIBPClientFactory,
+    monkeypatch: MonkeyPatch,
+    session: AsyncSession,
+    handler: Callable[[Request], Response],
+    status_code: int,
+    detail: str,
+) -> None:
+    hibp_client(handler=handler)
+    hashed = 0
+
+    async def spy(plain_password: str) -> str:
+        nonlocal hashed
+        hashed += 1
+        return "not-a-hash"
+
+    monkeypatch.setattr("app.services.auth.hash_password", spy)
+
+    response = await create_client().post(
+        "/v1/auth/register",
+        json={
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+            "username": "vojta123",
+        },
+    )
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+    assert hashed == 0
+    assert await session.scalar(select(func.count()).select_from(User)) == 0
+
+
+# The valid register afterwards proves the recorder sees requests.
+@mark.parametrize(
+    "password",
+    ["a" * 11, f"{TEST_PASSWORD}{LONE_SURROGATE}"],
+    ids=["too-short", "lone-surrogate"],
+)
+async def test_auth_register_invalid_password_422_makes_no_hibp_request(
+    create_client: ClientFactory, hibp_client: HIBPClientFactory, password: str
+) -> None:
+    requests: list[Request] = []
+    hibp_client(handler=recording_handler(requests))
+    client = create_client()
+
+    invalid = await client.post(
+        "/v1/auth/register",
+        content=json.dumps(
+            {
+                "email": "vojta123@example.com",
+                "password": password,
+                "username": "vojta123",
+            }
+        ),
+        headers=JSON_HEADERS,
+    )
+    assert invalid.status_code == 422
+    assert requests == []
+
+    valid = await client.post(
+        "/v1/auth/register",
+        json={
+            "email": "vojta123@example.com",
+            "password": TEST_PASSWORD,
+            "username": "vojta123",
+        },
+    )
+    assert valid.status_code == 201
+    assert len(requests) == 1
+
+
+async def test_auth_register_rate_limited_429_makes_no_hibp_request(
+    create_client: ClientFactory,
+    hibp_client: HIBPClientFactory,
+    rate_limiter: MovingWindowRateLimiter,
+) -> None:
+    requests: list[Request] = []
+    hibp_client(handler=recording_handler(requests))
+    await fill(rate_limiter, REGISTER_IP_LIMIT, "203.0.113.7")
+    payload = {
+        "email": "vojta123@example.com",
+        "password": TEST_PASSWORD,
+        "username": "vojta123",
+    }
+
+    blocked = await create_client(client_host="203.0.113.7").post(
+        "/v1/auth/register", json=payload
+    )
+    assert blocked.status_code == 429
+    assert requests == []
+
+    other_ip = await create_client(client_host="198.51.100.9").post(
+        "/v1/auth/register", json=payload
+    )
+    assert other_ip.status_code == 201
+    assert len(requests) == 1
+
+
+# Otherwise testing passwords against HIBP through WYD would be free.
+async def test_auth_register_breached_password_uses_a_slot(
+    create_client: ClientFactory,
+    hibp_client: HIBPClientFactory,
+    rate_limiter: MovingWindowRateLimiter,
+) -> None:
+    def handler(request: Request) -> Response:
+        return Response(status_code=200, text=hibp_response[5:])
+
+    hibp_client(handler=handler)
+
+    response = await create_client(client_host="203.0.113.7").post(
+        "/v1/auth/register",
+        json={"email": "vojta123@example.com", "password": PWD, "username": "vojta123"},
+    )
+
+    assert response.status_code == 400
+    stats = await rate_limiter.get_window_stats(REGISTER_IP_LIMIT, "203.0.113.7")
+    assert stats.remaining == REGISTER_IP_LIMIT.amount - 1

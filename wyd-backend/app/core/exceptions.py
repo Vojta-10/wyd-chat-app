@@ -119,6 +119,34 @@ async def block_self_error_handler(request: Request, exc: Exception) -> JSONResp
     )
 
 
+class RequestTimeout(Exception):
+    pass
+
+
+async def request_timeout_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+        content={"detail": "Request timed out. Try again."},
+    )
+
+
+class CompromisedPassword(Exception):
+    pass
+
+
+async def compromised_password_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={
+            "detail": "Given password was found on a list of compromised passwords."
+        },
+    )
+
+
 class SessionNotFoundError(Exception):
     pass
 
@@ -129,6 +157,19 @@ async def session_not_found_error_handler(
     return JSONResponse(
         status_code=status.HTTP_404_NOT_FOUND,
         content={"detail": "Session not found"},
+    )
+
+
+class ClientConnectionError(Exception):
+    pass
+
+
+async def client_connection_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Something went wrong. Try again."},
     )
 
 

@@ -37,9 +37,10 @@ auth_router = APIRouter(tags=["auth"])
     response_model=UserSummary,
 )
 async def register(
-    session: SessionDep, payload: UserCreate, _: RegisterRatelimitDep
+    request: Request, session: SessionDep, payload: UserCreate, _: RegisterRatelimitDep
 ) -> User:
-    return await register_account(session, payload)
+    client = request.app.state.client
+    return await register_account(client, session, payload)
 
 
 @auth_router.post("/login", status_code=status.HTTP_200_OK, response_model=UserPublic)

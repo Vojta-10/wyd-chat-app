@@ -26,7 +26,7 @@ Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock
 
 ## Stack and versions
 
-Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser, email-validator, limits; dev: pytest, pytest-asyncio, pytest-cov, httpx, time-machine, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
+Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Python 3.14, FastAPI, Pydantic 2, SQLAlchemy 2.1 async + asyncpg, Alembic, argon2-cffi, pyjwt, ua-parser, email-validator, limits, httpx (runtime since H1, for HIBP); dev: pytest, pytest-asyncio, pytest-cov, time-machine, ruff, mypy, pre-commit). The table below lists only **planned** packages, with the latest version on PyPI as of 2026-10-24, so re-check them when adding. Before adding a package, check the current version and changelog. Claude must verify the current docs for these libraries instead of relying on memory.
 
 **Just-in-time tooling:** add a package in the milestone where it's first needed (the "Added in" column), not up front. Each tool should solve a problem the user can already feel.
 
@@ -45,7 +45,7 @@ Database: **PostgreSQL on Neon.** Redis is intentionally **not** used yet. WebSo
 
 ## Architecture: organized by technical layer
 
-`app/` is split into `routes/v1/`, `services/`, `repositories/`, `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit, security headers), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (M6: request ID), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
+`app/` is split into `routes/v1/`, `services/`, `repositories/`, `clients/` (outside HTTP APIs, today HIBP), `models/`, `schemas/`, `core/`, `db/`, `middleware/` (the global rate limit, security headers), `utils/` and `scripts/` (see the folders). *Planned:* `app/websockets/` (M3: connection manager, event envelope schemas, WS router, handlers), more middleware (M6: request ID), `core/logging.py` (M6). `.env` holds real secrets and is NEVER committed; `example.env` is the committed template.
 
 **Docs layout (decided 2026-12-16):** `README.md` is the compact front page (pitch, try it, highlights, architecture diagram, quick start, status, top 5 gaps). The depth lives in `docs/`: `api.md` (endpoints, request rules, profile fields), `design.md` (design notes, one section per area), `security.md` (threats → defences → tests, plus the full known-gaps table), `development.md` (setup, tests, configuration, layout) and `deployment.md`. New design notes go into `design.md`, not the README. Docs describe the current state; dated history belongs in commits and specs.
 
@@ -95,9 +95,10 @@ Security comes in layers that follow the milestones:
 
 `docs/security.md` keeps the full **"Known security gaps"** list (the README shows the top 5). Being honest about what isn't done yet is itself a good portfolio signal. Claude flags a missing later-milestone item only if it's actively dangerous in the current code.
 
-**Passwords [M1; HIBP check in H1]**
+**Passwords [M1; HIBP check in H1, built 2026-12-19]**
 - Argon2id with OWASP-recommended parameters; rehash on login when the parameters change.
 - Length 12–128, no composition rules, and a breached-password check via the HIBP k-anonymity API.
+  - *Built 2026-12-19 (`feat/hibp-check`), register only:* rate limit → schema → HIBP → Argon2 → DB. Only the 5-char SHA-1 prefix leaves the server; `Add-Padding: true`, padded `:0` entries ignored, count ≥ 1 = breached, suffix compared case-insensitively, every line strictly `35 hex:digits` or the answer is unusable. **Fails closed:** timeout (3 s) → `504`, connection error / non-2xx / unusable body → `503`, each with a `warning` log; breached → `400` with an explicit message. `app/clients/hibp.py` decides "breached" and raises domain exceptions only (decided 2026-12-19). One shared `httpx.AsyncClient` from the lifespan on `app.state.client`. Login and existing accounts aren't checked (login warning: ideas backlog); M5's password change and reset must call it too. Details in `docs/design.md`.
 - No user enumeration: unknown user and wrong password get the same response and similar timing (hash against a dummy hash). Password fields reject lone surrogates (category `Cs`) in the schema, so input that Argon2 can't encode is rejected before the email lookup, with the same `422` for every email (decided 2026-12-11). Only `Cs`: login must never be stricter than any rule register ever had, and register never filtered other characters.
 
 **Tokens and sessions [M1: access JWT only; H1: everything else, built 2026-12-07 to 2026-12-10]**
@@ -224,7 +225,7 @@ M0 walking skeleton (`v0.0.1`), M1 accounts (`v0.1.0`) and M2 social (`v0.2.0`) 
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:
 1. ✅ **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
 2. ✅ **Tests:** pytest + Docker Postgres. Every `TODO(test)` turned into a real test, including authz-negative and validation-negative tests.
-3. **Auth hardening** (in progress):
+3. ✅ **Auth hardening** (done 2026-12-19; password change deferred to M5):
    - ✅ a `sessions` table, refresh token rotation with reuse detection, the `sid` check in `get_current_user`, access token cut to 5–15 min (design: Security → Tokens and sessions)
    - ✅ a sessions list (+ revoking one session) and "log out all devices"
    - ✅ login revokes this browser's previous session (decided 2026-12-10)
@@ -234,7 +235,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ rate limiting with backoff on register, login and refresh, plus the client IP from `X-Real-IP` (2026-12-16, `feat/rate-limits`: design in Security → Rate limiting)
    - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
    - ✅ security headers, TrustedHost, and a body size limit (2026-12-18, `feat/security-headers`: see Security → HTTP hardening)
-   - the HIBP breached-password check
+   - ✅ the HIBP breached-password check on register (2026-12-19, `feat/hibp-check`: see Security → Passwords)
 4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.
 - **Done when:** CI is green, the security regression tests exist, and the "Known security gaps" list in `docs/security.md` has shrunk.
@@ -287,6 +288,7 @@ Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026
 - **Mutation testing in CI** (2026-12-16, coverage discussion): `mutmut` or similar, to automate the hand-made mutations used to prove tests can fail. Coverage only shows what never ran.
 - **Partial unique index "one live refresh token per session"** (2026-12-09, considered): `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB enforces it even if a future code path forgets the conditional `UPDATE`.
 - **Conditional like insert** (M2 known gap): `INSERT … SELECT … WHERE NOT EXISTS (block)` to close the like-vs-block race.
+- **Warn on login when the password is breached** (2026-12-19, HIBP design): check the password against HIBP after a successful login and return a flag so the frontend can warn the user. Parked because the user can't act on it before password change exists (M5), it adds an outbound call to every login, and it would have to fail open (never block a login when HIBP is down). Best built together with M5's password change.
 - **Emoji ZWJ sequences in display text** (M1 known limitation): allow U+200D only inside valid emoji sequences (needs an emoji-sequence parser).
 
 ## Testing conventions (from H1)
@@ -294,9 +296,10 @@ Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026
 Before H1, test ideas were marked with `# TODO(test): …`; all of them are now real tests. New untested cases can still get a `TODO(test)` note until the test exists.
 
 - `pytest` + `pytest-asyncio`, with httpx `AsyncClient` over the ASGI transport against the Postgres from `compose.yaml` (built with Alembic, not `create_all`, because of the triggers), and a transaction rollback per test. `conftest.py` refuses to run unless `TEST_DATABASE_URL` points at `db_testing` on localhost.
+- No test reaches the network: the `hibp_client` fixture gives every test a fake HIBP (`httpx.MockTransport` on `app.state.client`); a test that needs another answer passes its own handler (`recording_handler` in `tests/helpers.py` records the requests).
 - Every endpoint gets at least a happy-path test, an **authz-negative** test (wrong user or not logged in), and a **validation-negative** test.
 - WebSocket tests *(M3)* use Starlette's `TestClient.websocket_connect`.
-- **Security regression tests are mandatory:** refresh token reuse, IDOR, missing CSRF header (unsafe-route sweep) and rate limit triggers (race, backoff windows, lockout regressions) *(exist)*; bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
+- **Security regression tests are mandatory:** refresh token reuse, IDOR, missing CSRF header (unsafe-route sweep) and rate limit triggers (race, backoff windows, lockout regressions), HIBP privacy (nothing but the 5-char prefix leaves the server) and fail-closed *(exist)*; bad `Origin` on WS *(M3)*, oversized uploads *(M4)*.
 - Never run tests against the Neon database.
 
 ## Teaching reminders for Claude

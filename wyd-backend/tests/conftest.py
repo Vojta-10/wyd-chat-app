@@ -8,7 +8,7 @@ import dotenv
 import pytest
 from alembic.command import upgrade
 from alembic.config import Config
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, MockTransport, Request, Response
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
 from sqlalchemy import delete
@@ -23,10 +23,12 @@ from tests.helpers import (
     CSRF_HEADERS,
     TEST_PASSWORD,
     ClientFactory,
+    HIBPClientFactory,
     LoginUser,
     PostFactory,
     SessionFactory,
     UserResponse,
+    default_handler,
 )
 
 
@@ -187,6 +189,7 @@ def rate_limiter() -> Generator[MovingWindowRateLimiter]:
 async def client_factory_fixture(
     session_factory: SessionFactory,  # Needs the app.state to be set.
     rate_limiter: MovingWindowRateLimiter,  # Same: fresh counters per test.
+    hibp_client: HIBPClientFactory,
 ) -> AsyncGenerator[ClientFactory]:
     from app.main import app
 
@@ -205,6 +208,31 @@ async def client_factory_fixture(
 
     yield _create_client
 
+    for client in clients:
+        await client.aclose()
+
+
+@pytest.fixture(name="hibp_client")
+async def hibp_client_factory_fixture() -> AsyncGenerator[HIBPClientFactory]:
+    from app.main import app
+
+    clients: list[AsyncClient] = []
+
+    def mock_transport(
+        *, handler: Callable[[Request], Response] = default_handler
+    ) -> AsyncClient:
+        transport = MockTransport(handler)
+        client = AsyncClient(transport=transport)
+        clients.append(client)
+        app.state.client = client
+        return client
+
+    default_client = AsyncClient(transport=MockTransport(default_handler))
+    clients.append(default_client)
+    app.state.client = default_client
+    yield mock_transport
+
+    delattr(app.state, "client")
     for client in clients:
         await client.aclose()
 

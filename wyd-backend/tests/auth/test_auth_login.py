@@ -6,6 +6,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 from secrets import token_urlsafe
 
 from argon2 import PasswordHasher
+from httpx import Request
 from pytest import MonkeyPatch, mark
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,9 @@ from tests.helpers import (
     LONE_SURROGATE,
     TEST_PASSWORD,
     ClientFactory,
+    HIBPClientFactory,
     LoginUser,
+    recording_handler,
 )
 
 
@@ -498,3 +501,20 @@ async def test_auth_login_lone_surrogate_same_response_for_unknown_email(
     assert registered.status_code == 422
     assert unknown.status_code == 422
     assert registered.json() == unknown.json()
+
+
+# The login fixture registers first: that register is the one recorded request.
+async def test_auth_login_makes_no_hibp_request(
+    login: LoginUser, hibp_client: HIBPClientFactory
+) -> None:
+    requests: list[Request] = []
+    hibp_client(handler=recording_handler(requests))
+
+    user = await login(username="vojta123", email="vojta123@example.com")
+    again = await user.client.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+
+    assert again.status_code == 200
+    assert len(requests) == 1

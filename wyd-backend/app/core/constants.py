@@ -94,3 +94,8 @@ REFRESH_COOKIE_OPTIONS: Final[CookieOptions] = {
     "samesite": "strict",
     "path": "/v1/auth",
 }
+
+# Pwned Passwords range API: only the first 5 hex chars of the SHA-1 are sent.
+HIBP_RANGE_URL: Final = "https://api.pwnedpasswords.com/range/"
+HIBP_TIMEOUT_SECONDS: Final = 3.0
+HIBP_USER_AGENT: Final = "wyd-chat-app"
