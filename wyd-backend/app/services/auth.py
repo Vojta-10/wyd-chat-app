@@ -1,10 +1,12 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from httpx import AsyncClient
 from limits.aio.strategies import MovingWindowRateLimiter
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.hibp import hibp_lookup
 from app.core.config import Settings
 from app.core.constants import (
     DUMMY_HASH_PASSWORD,
@@ -53,7 +55,10 @@ from app.utils.rate_limit_helpers import rate_limit_hit_raise_if_too_many
 from app.utils.rate_limit_keys import email_ip_identifiers
 
 
-async def register_account(session: AsyncSession, payload: UserCreate) -> User:
+async def register_account(
+    client: AsyncClient, session: AsyncSession, payload: UserCreate
+) -> User:
+    await hibp_lookup(client, payload.password)
     hashed_password: str = await hash_password(payload.password.get_secret_value())
     return await create_user(
         session,
