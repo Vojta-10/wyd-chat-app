@@ -1,0 +1,236 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{github.ref}}-${{github.workflow}}-${{github.ref == 'refs/heads/main' && github.run_id || github.ref_name}}
+  cancel-in-progress: ${{github.ref != 'refs/heads/main'}}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: wyd-backend
+
+env:
+  ENVIRONMENT: "dev"
+  CORS_ORIGINS : '["http://localhost:5173"]'
+  JWT_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa123123123123123aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  JWT_ACCESS_TOKEN_LIFETIME: 15
+  REFRESH_TOKEN_GRACE_WINDOW: 5
+
+jobs:
+  changes:
+    name: Is CI needed?
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff-run.outputs.code }}
+      deps: ${{ steps.audit-run.outputs.deps }}
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+
+    - name: Run diff
+      id: diff-run
+      run: | 
+        if ${{github.event_name == 'push' && github.ref_name == 'main'}}; then
+          echo "code=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if git diff HEAD^1 HEAD --quiet -- ../ ':!../*.md'; then
+          echo "code=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "code=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Check dependency changes
+      id: audit-run
+      run: |
+        if ${{github.event_name == 'push' && github.ref_name == 'main'}}; then
+          echo "deps=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if git diff --quiet HEAD^1 HEAD -- pyproject.toml uv.lock ; then
+          echo "deps=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "deps=true" >> "$GITHUB_OUTPUT"
+        fi
+  lint:
+    name: Run linter
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: changes
+    if: ${{needs.changes.outputs.code == 'true'}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: true
+      - name: Install the project
+        run: uv sync --locked
+      
+      - name: Run lint
+        run: uv run ruff check
+
+  format-check:
+    name: Run format check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: changes
+    if: ${{needs.changes.outputs.code == 'true'}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --locked
+      
+      - name: Run format check
+        run: uv run ruff format --check
+    
+  mypy:
+    name: Run mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: changes
+    if: ${{needs.changes.outputs.code == 'true'}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --locked
+      
+      - name: Run mypy
+        run: uv run mypy alembic app tests
+  
+  tests:
+    name: Run tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: changes
+    if: ${{needs.changes.outputs.code == 'true'}}
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: testdbpassword
+          POSTGRES_DB: db_testing
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+        - 5432:5432
+    
+    env:
+      TEST_DATABASE_URL: "postgresql+asyncpg://app:testdbpassword@localhost:5432/db_testing"
+    
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --locked
+      
+      - name: Run tests
+        run: uv run pytest
+
+  audit:
+    name: Run pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: changes
+    if: ${{needs.changes.outputs.deps == 'true'}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --locked
+      
+      - name: Run pip-audit
+        run: uv run pip-audit
+  
+  ci-ok:
+    name: Is CI ok?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [lint, format-check, mypy, tests, audit, changes]
+    if: ${{always()}}
+    defaults:
+      run:
+        working-directory: .
+    env:
+      NEEDED_JOBS: ${{needs.lint.result}} ${{needs.format-check.result}} ${{needs.mypy.result}} ${{needs.tests.result}}
+      AUDIT_RESULT: ${{needs.audit.result}}
+    steps:
+      - name: Everything succeeded?
+        run: |
+          if ${{ needs.changes.result != 'success' }}; then
+            exit 1
+          fi
+
+          if ${{needs.changes.outputs.deps == 'true'}}; then
+            if [[ "$AUDIT_RESULT" != 'success' ]]; then
+              exit 1
+            fi
+          elif ${{needs.changes.outputs.deps == 'false'}}; then
+            if [[ "$AUDIT_RESULT" != 'skipped' ]]; then
+              exit 1
+            fi
+          else
+            exit 1
+          fi
+
+          if ${{needs.changes.outputs.code == 'true'}}; then expected=success; elif ${{needs.changes.outputs.code == 'false'}}; then expected=skipped; else exit 1; fi
+          for job_status in $NEEDED_JOBS; do
+            if [[ "$job_status" != "$expected" ]]; then
+                exit 1
+            fi
+          done
+  
