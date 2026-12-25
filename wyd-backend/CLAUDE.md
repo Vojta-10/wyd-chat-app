@@ -19,7 +19,6 @@ pre-commit run --all-files                         # ruff, ruff-format, gitleaks
 
 # Planned (H1 step 4, CI): not installed yet
 uv run pip-audit                                   # known-vulnerable dependencies
-uv run bandit -r app                               # static security analysis (ruff's `S` rules already cover most of it)
 ```
 
 Add dependencies with `uv add <pkg>` / `uv add --dev <pkg>`. Never edit `uv.lock` by hand.
@@ -32,7 +31,7 @@ Installed packages and their versions: see `pyproject.toml` and `uv.lock` (Pytho
 
 | Purpose | Package | Version | Added in |
 |---|---|---|---|
-| Dev: security | `bandit` / `pip-audit` *(planned, H1 step 4: CI)* | 1.9.4 / 2.10.1 | H1 |
+| Dev: security | `pip-audit` *(planned, H1 step 4: CI)* | 2.10.1 | H1 |
 | Object storage (Cloudflare R2, S3 API) | `aioboto3` | 15.5.0 | M4 |
 | Image processing | `pillow` | 13.0.0 | M4 |
 | Encryption at rest (TOTP secrets) | `cryptography` | 50.0.2 | M5 |
@@ -202,7 +201,7 @@ The design below was worked out on 2026-12-07 (H1 step 3).
 - gitleaks runs as a pre-commit hook (since H1). Still check `git diff --staged` before every commit.
 - Log redaction: never log passwords, tokens, cookies, or full emails.
 - Audit log for security events *(M6)*.
-- `pip-audit` and `bandit` *(planned, H1 step 4)*, and the gitleaks pre-commit hook *(built)*, all also run in CI *(planned, H1 step 4)*.
+- `pip-audit` *(planned, H1 step 4)*, ruff's `S` security rules *(built; decided 2026-12-22: no separate bandit)*, and the gitleaks pre-commit hook *(built)*, all also run in CI *(planned, H1 step 4)*.
 
 ## Roadmap: milestones
 
@@ -236,7 +235,12 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
    - ✅ security headers, TrustedHost, and a body size limit (2026-12-18, `feat/security-headers`: see Security → HTTP hardening)
    - ✅ the HIBP breached-password check on register (2026-12-19, `feat/hibp-check`: see Security → Passwords)
-4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit, bandit), and branch protection on `main` that requires it to pass.
+4. **CI:** a GitHub Actions workflow on every PR (ruff, mypy, pytest, pip-audit), and branch protection on `main` that requires it to pass.
+   - *Decided 2026-12-19:* CI also gets a **Claude Code agent** (`anthropics/claude-code-action`). *Decided 2026-12-25 (planned, not built):* it only reviews and explains, and never commits (`contents: read`). It runs only when the user writes `@claude` on a PR, so small PRs don't use it up. A review points out the problem and gives a solid hint instead of the fix, then asks about 3 questions on the PR's important design decisions; the user answers them in a local session, where Claude checks the answers. It uses the subscription's OAuth token rather than an API key: a leak would cost usage limits, not money. It's never a required check, so an outage can't block a merge.
+   - *Decided 2026-12-25:* its comments are public, so it gives details only for problems the PR itself adds. For a security hole already on `main` it posts just a warning ("found something outside this PR, run the local security audit"), without saying what or where.
+   - *Decided 2026-12-22:* pip-audit, because it's the established, stable tool (`uv audit` is still experimental); ruff's `S` rules alone, without bandit (of the four bandit rules ruff lacks, three are for PyTorch, Hugging Face and Django; the fourth, hidden bidirectional characters, is ruff's `PLE2502`, not enabled yet).
+   - *Decided 2026-12-23:* branch protection also requires a PR to be up to date with `main` before merging, so two PRs that are green on their own can't break `main` together. Cost: other open PRs must be updated and re-checked after each merge.
+   - *Still to decide in the CI spec:* whether to turn on Railway's "Wait for CI" for deploys (a production setting, so ask first).
 - **Why here:** WebSockets (M3) build on the *final* token design, so auth must be finished first.
 - **Done when:** CI is green, the security regression tests exist, and the "Known security gaps" list in `docs/security.md` has shrunk.
 
@@ -289,6 +293,7 @@ Good ideas that would cost more than they're worth before `v1.0.0` (decided 2026
 - **Partial unique index "one live refresh token per session"** (2026-12-09, considered): `refresh_tokens (session_id) WHERE replaced_at IS NULL`, so the DB enforces it even if a future code path forgets the conditional `UPDATE`.
 - **Conditional like insert** (M2 known gap): `INSERT … SELECT … WHERE NOT EXISTS (block)` to close the like-vs-block race.
 - **Warn on login when the password is breached** (2026-12-19, HIBP design): check the password against HIBP after a successful login and return a flag so the frontend can warn the user. Parked because the user can't act on it before password change exists (M5), it adds an outbound call to every login, and it would have to fail open (never block a login when HIBP is down). Best built together with M5's password change.
+- **Formal PR review from the CI agent** (2026-12-25, CI agent design): approve or request changes, instead of only a comment. The Claude action can't do it itself. Our own workflow step could, after turning on GitHub's "Allow GitHub Actions to create and approve pull requests" setting. Parked because of the extra setup, and because text in a PR could trick the agent into approving.
 - **Emoji ZWJ sequences in display text** (M1 known limitation): allow U+200D only inside valid emoji sequences (needs an emoji-sequence parser).
 
 ## Testing conventions (from H1)

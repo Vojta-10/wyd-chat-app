@@ -38,7 +38,10 @@ def _is_test_database(url: str) -> bool:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    db_url = dotenv.get_key(f"{Path(__file__).parents[1]}/.env", "TEST_DATABASE_URL")
+    # CI sets the variable; locally it comes from .env.
+    db_url = os.environ.get("TEST_DATABASE_URL") or dotenv.get_key(
+        f"{Path(__file__).parents[1]}/.env", "TEST_DATABASE_URL"
+    )
     if db_url is None:
         pytest.exit("Database url is none")
     if not _is_test_database(db_url):
