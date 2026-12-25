@@ -54,7 +54,7 @@ async def test_hibp_privacy(hibp_client: HIBPClientFactory) -> None:
         assert PWD_HASH.hexdigest().upper() not in value.upper()
         assert PWD_HASH.hexdigest()[5:].upper() not in value.upper()
     assert req.headers.get("User-Agent") == HIBP_USER_AGENT
-    assert req.headers.get("Add-Padding") == "false"
+    assert req.headers.get("Add-Padding") == "true"
     assert req.url.query == b""
     assert req.content == b""
 
