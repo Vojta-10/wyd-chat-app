@@ -14,6 +14,11 @@ repos:
   rev: v8.30.1
   hooks:
     - id: gitleaks
+- repo: https://github.com/rhysd/actionlint
+  # Same version as in workflow-linters.yaml.
+  rev: v1.7.12
+  hooks:
+    - id: actionlint
 # mypy runs as a local hook, not via mirrors-mypy: the mirror uses an isolated
 # env without our dependencies and never finds wyd-backend/pyproject.toml.
 - repo: local
@@ -28,3 +33,10 @@ repos:
       # mypy follows imports across files, so check the whole package,
       # not just the staged files pre-commit would otherwise pass in
       pass_filenames: false
+    - id: zizmor
+      name: zizmor (workflows, Dependabot, pre-commit config)
+      # the version locked in wyd-backend/uv.lock
+      entry: uv run --project wyd-backend zizmor --no-progress
+      language: system
+      files: ^(\.github/(workflows/[^/]+|dependabot)\.ya?ml|\.pre-commit-config\.yaml)$
+      require_serial: true

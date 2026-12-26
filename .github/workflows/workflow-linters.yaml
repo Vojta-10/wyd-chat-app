@@ -1,0 +1,52 @@
+name: GitHub Actions Security Analysis with zizmor and actionlint
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions: 
+  contents: read
+jobs:
+  zizmor:
+    name: Run zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      
+      - name: Install project
+        run: uv sync --directory wyd-backend/ --locked
+
+      - name: Run zizmor
+        run: uv run --project wyd-backend/ zizmor --strict-collection .
+  
+  actionlint:
+    name: Run actionlint
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download actionlint
+        id: get_actionlint
+        run: bash <(curl https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+        shell: bash
+        
+      - name: Check workflow files
+        env:
+          EXEC: ${{ steps.get_actionlint.outputs.executable }} -color
+        run: "$EXEC"
+        shell: bash
+
+    
