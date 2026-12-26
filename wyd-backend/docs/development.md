@@ -63,7 +63,7 @@ uv run pytest --cov=app --cov-branch   # line + branch coverage report
 
 No test reaches the network: every test client gets a fake HIBP (the `hibp_client` fixture puts an `httpx.MockTransport` client on `app.state`), and a test that needs another HIBP answer passes its own handler to the fixture.
 
-Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks and strict mypy (the same hooks run on every commit).
+Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks, strict mypy, and actionlint and zizmor for the GitHub workflows (the same hooks run on every commit).
 
 CI ([`.github/workflows/ci.yaml`](../../.github/workflows/ci.yaml)) runs lint, the format check, mypy and the tests on every PR, plus `pip-audit` when `pyproject.toml` or `uv.lock` changes. A PR that changes only `*.md` files skips them, and every push to `main` runs everything. The last job, `ci-ok`, fails if a job that should have run didn't pass.
 

@@ -15,7 +15,7 @@ docker compose up -d                               # local Postgres 18 for tests
 uv run pytest                                      # tests (TEST_DATABASE_URL in .env must point at db_testing)
 uv run ruff check --fix && uv run ruff format      # lint + format
 uv run mypy app                                    # type check (strict)
-pre-commit run --all-files                         # ruff, ruff-format, gitleaks, mypy (hooks run on commit too)
+pre-commit run --all-files                         # ruff, ruff-format, gitleaks, mypy, actionlint, zizmor (hooks run on commit too)
 uv run pip-audit                                   # known-vulnerable dependencies (also in CI)
 ```
 
