@@ -65,6 +65,8 @@ No test reaches the network: every test client gets a fake HIBP (the `hibp_clien
 
 Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks and strict mypy (the same hooks run on every commit).
 
+CI ([`.github/workflows/ci.yaml`](../../.github/workflows/ci.yaml)) runs lint, the format check, mypy and the tests on every PR, plus `pip-audit` when `pyproject.toml` or `uv.lock` changes. A PR that changes only `*.md` files skips them, and every push to `main` runs everything. The last job, `ci-ok`, fails if a job that should have run didn't pass.
+
 ## Configuration
 
 All settings come from environment variables (or `.env` locally). Missing or invalid values make the app **fail at startup** instead of misbehaving later.
