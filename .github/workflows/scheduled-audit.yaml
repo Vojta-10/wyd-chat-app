@@ -1,9 +1,9 @@
-name: Weekly pip-audit
+name: Daily pip-audit
 
 on:
   workflow_dispatch:
   schedule:
-  - cron: "30 2 * * 1"
+  - cron: "30 2 * * *"
 
 permissions: 
   contents: read
