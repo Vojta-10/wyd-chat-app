@@ -65,7 +65,9 @@ No test reaches the network: every test client gets a fake HIBP (the `hibp_clien
 
 Code quality: `pre-commit run --all-files` runs ruff, ruff-format, gitleaks, strict mypy, and actionlint and zizmor for the GitHub workflows (the same hooks run on every commit).
 
-CI ([`.github/workflows/ci.yaml`](../../.github/workflows/ci.yaml)) runs lint, the format check, mypy and the tests on every PR, plus `pip-audit` when `pyproject.toml` or `uv.lock` changes. A PR that changes only `*.md` files skips them, and every push to `main` runs everything. The last job, `ci-ok`, fails if a job that should have run didn't pass.
+CI ([`.github/workflows/ci.yaml`](../../.github/workflows/ci.yaml)) runs lint, the format check, mypy and the tests on every PR, plus `pip-audit` when `pyproject.toml` or `uv.lock` changes. A PR that changes only `*.md` files skips them, and every push to `main` runs everything. The last job, `ci-ok`, fails if a job that should have run didn't pass. Separate workflows run gitleaks, actionlint and zizmor on every PR and push to `main`, gitleaks scans the full history every day, and pip-audit runs every week. Dependabot opens weekly update PRs for the Python packages, the GitHub Actions and the pre-commit hooks, for versions at least 7 days old.
+
+A review agent ([`claude.yaml`](../../.github/workflows/claude.yaml), *written, not live yet*) will answer when the repo owner writes `@claude` on a PR. It reviews and explains, can't change code, and isn't a required check.
 
 ## Configuration
 

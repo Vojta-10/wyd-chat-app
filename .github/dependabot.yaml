@@ -13,3 +13,10 @@ updates:
     default-days: 7
   schedule:
     interval: "weekly"
+
+- package-ecosystem: "pre-commit"
+  directory: "/"
+  cooldown: 
+    default-days: 7
+  schedule:
+    interval: "weekly"

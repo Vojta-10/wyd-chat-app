@@ -46,7 +46,7 @@ Dependencies point one way: `routes → services → repositories → models`. S
 
 ## Stack
 
-Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits`, httpx · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks.
+Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits`, httpx · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks, GitHub Actions CI.
 
 ## Quick start
 
@@ -61,7 +61,7 @@ The tests need only Docker: `docker compose up -d && uv run pytest`. Details, co
 
 ## Status
 
-H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. CI runs on every PR. Next: secret and workflow scanning, and required checks. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
+H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. CI runs on every PR, with secret, workflow and dependency scanning. Next: a review agent on PRs, and required checks. Then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
 ## Known gaps (top 5)
 
@@ -69,7 +69,7 @@ H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: a
 - **Per-IP limits are shared by everyone behind one NAT**: on a university network, logged-out readers can use up each other's budget. Logged-in reads and most writes count per user instead.
 - **Rate-limit counters live in memory**, so the app runs one worker until Redis (M7).
 - **Register reveals whether an email is taken** (`409`); slowed down by the register limit, fixed with email sending later.
-- **CI doesn't block merges yet**: ruff, mypy, the tests and pip-audit run on every PR, but nothing requires them to pass (H1, last step).
+- **CI doesn't block merges yet**: ruff, mypy and the tests run on every PR, and pip-audit on dependency changes, but nothing requires them to pass (H1, last step).
 
 All gaps, with risk and plan: [docs/security.md](docs/security.md#known-security-gaps).
 
