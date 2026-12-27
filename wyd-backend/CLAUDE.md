@@ -198,7 +198,7 @@ The design below was worked out on 2026-12-07 (H1 step 3).
 - gitleaks runs as a pre-commit hook (since H1). Still check `git diff --staged` before every commit.
 - Log redaction: never log passwords, tokens, cookies, or full emails.
 - Audit log for security events *(M6)*.
-- `pip-audit` *(built, in CI)*, ruff's `S` security rules plus `PLE2502` for hidden bidirectional characters *(built, pre-commit and CI; decided 2026-12-22: no separate bandit)*, and gitleaks *(built as a pre-commit hook; in CI: planned, H1 step 4)*.
+- `pip-audit` *(built, in CI)*, ruff's `S` security rules plus `PLE2502` for hidden bidirectional characters *(built, pre-commit and CI; decided 2026-12-22: no separate bandit)*, and gitleaks *(built, pre-commit and CI)*.
 
 ## Roadmap: milestones
 
@@ -232,7 +232,7 @@ Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do
    - ✅ per-user limits on posts, likes, blocks and username changes, limits on public reads, and a global per-IP baseline (2026-12-17, `feat/rate-limits-content`)
    - ✅ security headers, TrustedHost, and a body size limit (2026-12-18, `feat/security-headers`: see Security → HTTP hardening)
    - ✅ the HIBP breached-password check on register (2026-12-19, `feat/hibp-check`: see Security → Passwords)
-4. **CI:** a GitHub Actions workflow on every PR and push to `main` (ruff, mypy, pytest, pip-audit when dependencies change; one final `ci-ok` job sums it up) *(built 2026-12-25)*. *Planned:* gitleaks, actionlint and zizmor, a weekly audit, Dependabot, and a ruleset on `main` that requires the checks to pass.
+4. **CI:** a GitHub Actions workflow on every PR and push to `main` (ruff, mypy, pytest, pip-audit when dependencies change; one final `ci-ok` job sums it up) *(built 2026-12-25)*. Also gitleaks, actionlint and zizmor, a weekly pip-audit, and Dependabot with a 7-day cooldown *(built 2026-12-26)*. *Planned:* a ruleset on `main` that requires the checks to pass.
    - *Decided 2026-12-19:* CI also gets a **Claude Code agent** (`anthropics/claude-code-action`). *Decided 2026-12-25 (planned, not built):* it only reviews and explains, and never commits (`contents: read`). It runs only when the user writes `@claude` on a PR, so small PRs don't use it up. A review points out the problem and gives a solid hint instead of the fix, then asks about 3 questions on the PR's important design decisions; the user answers them in a local session, where Claude checks the answers. It uses the subscription's OAuth token rather than an API key: a leak would cost usage limits, not money. It's never a required check, so an outage can't block a merge.
    - *Decided 2026-12-25:* its comments are public, so it gives details only for problems the PR itself adds. For a security hole already on `main` it posts just a warning ("found something outside this PR, run the local security audit"), without saying what or where.
    - *Decided 2026-12-22:* pip-audit, because it's the established, stable tool (`uv audit` is still experimental); ruff's `S` rules alone, without bandit (of the four bandit rules ruff lacks, three are for PyTorch, Hugging Face and Django; the fourth, hidden bidirectional characters, is ruff's `PLE2502`, enabled 2026-12-25).

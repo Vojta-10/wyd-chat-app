@@ -46,7 +46,7 @@ Dependencies point one way: `routes → services → repositories → models`. S
 
 ## Stack
 
-Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits`, httpx · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks.
+Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Alembic · PostgreSQL on Neon · Argon2id, PyJWT, `limits`, httpx · Railway. Dev: pytest against Postgres in Docker, ruff, strict mypy, pre-commit with gitleaks, GitHub Actions CI.
 
 ## Quick start
 
