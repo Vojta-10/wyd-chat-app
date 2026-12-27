@@ -28,6 +28,7 @@ Security is the main thing this project practises. This page is the summary: wha
 | Clickjacking, content sniffing, a response opened as a page | Security headers on every response, refusals included (not on the `500` of an unhandled error, see the gaps): CSP `default-src 'none'; frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, HSTS in production. Swagger's `/docs` gets a separate CSP that allows its one inline script by hash, not `'unsafe-inline'` | `tests/test_security_headers.py` (incl. a test that fails if Swagger's script changes) |
 | Forged `Host` header, DNS rebinding | Requests whose `Host` isn't in `ALLOWED_HOSTS` get `400`; the list is validated at startup (no wildcards, never empty) | `tests/test_trusted_host_body_limit.py`, `tests/test_config.py` |
 | Memory and CPU exhaustion with huge bodies | Every body over 16 KB gets `413` before it's fully read, whether its `Content-Length` is honest, false or missing | `tests/test_trusted_host_body_limit.py` |
+| Misuse of the CI review agent (*written, not live or tested yet*) | Only the repo owner can start it, its GitHub token can't write code, tools are denied unless allowed, and its instructions forbid describing holes that are already on `main` | (to be tested on the first PR after the merge) |
 | Man-in-the-middle to the database | TLS with full certificate and hostname verification | (configuration) |
 
 ## Known security gaps
