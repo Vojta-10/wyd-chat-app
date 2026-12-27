@@ -13,8 +13,8 @@ jobs:
     if: |
       (github.actor_id == github.repository_owner_id) &&
       ((github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')))
+      (github.event_name == 'pull_request_review_comment' && github.event.pull_request.user.id == github.repository_owner_id && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && github.event.pull_request.user.id == github.repository_owner_id && contains(github.event.review.body, '@claude')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -37,11 +37,11 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN}}
           github_token: ${{secrets.GITHUB_TOKEN}}
-
+          include_comments_by_actor: "${{github.repository_owner}}"
           # Optional
           claude_args: |
             --model claude-sonnet-5-6
-            --disallowedTools "Edit, Write, Bash(git commit:*), Bash(git add:*), Bash(git push:*), Bash(git rm:*)"
+            --disallowedTools "Edit, Write, Bash(git commit:*), Bash(git add:*), Bash(git push:*), Bash(git rm:*), Read(./proc/**), Read(.git/config), Bash(git remote:*), Bash(git config:*)"
             --max-turns 50
             --effort medium
             --append-system-prompt-file .claude/ci-agent.md
