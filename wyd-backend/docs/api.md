@@ -15,8 +15,8 @@ The live, always-current reference is Swagger UI at [`/docs`](https://wyd-chat.u
 
 | Endpoint | Auth | What it does |
 |---|---|---|
-| `POST /v1/auth/register` | – | Create an account (email, username, password). Returns a summary: id, username, join date. `400` if the password appears in a known data breach (checked with HIBP, [design](design.md#breached-passwords-hibp)); `503` (HIBP unreachable or gave an unusable answer) or `504` (HIBP timed out) if that check can't run, and then no account is created: try again later |
-| `POST /v1/auth/login` | – | Check email + password, start a new session and set both cookies (access + refresh). Also revokes this browser's previous session, if its refresh cookie belongs to you. Returns your public profile. `403` for a deactivated account |
+| `POST /v1/auth/register` | – | Create an account: email, username (5–64 of `A-Z a-z 0-9 _ -`, some names reserved) and password (12–128 characters). Returns a summary: id, username, join date. `409` if the email or username is taken. `400` if the password appears in a known data breach (checked with HIBP, [design](design.md#breached-passwords-hibp)); `503` (HIBP unreachable or gave an unusable answer) or `504` (HIBP timed out) if that check can't run, and then no account is created: try again later |
+| `POST /v1/auth/login` | – | Check email + password, start a new session and set both cookies (access + refresh). Also revokes this browser's previous session, if its refresh cookie belongs to you. Returns your public profile. `401` for a wrong email or password (the same answer for both), `403` for a deactivated account |
 | `POST /v1/auth/refresh` | refresh cookie | Rotate the refresh token and issue a new access token (both cookies reset), `204`. `401` if the token is missing, unknown, expired, revoked, or was already rotated (inside the grace window: just `401`; after it: reuse, so the whole session is revoked). `403` for a deactivated account |
 | `POST /v1/auth/logout` | – | Revoke this browser's session (from its refresh cookie, if any) and delete both cookies. Always succeeds |
 | `POST /v1/auth/logout/all` | cookie | Revoke every session of your account (all devices) and delete both cookies |
@@ -27,7 +27,7 @@ The live, always-current reference is Swagger UI at [`/docs`](https://wyd-chat.u
 | `PATCH /v1/users/me/profile` | cookie | Change display name, bio, pronouns, accent color, theme or posts visibility. Send only the fields you want to change |
 | `GET /v1/users/{username}` | optional | Public account (id, username, join date) with its public profile (no theme). Case-insensitive lookup. `404` if either of you has blocked the other |
 | `GET /v1/users/{username}/posts` | optional | One user's posts, newest first, paginated like the feed |
-| `PUT /v1/users/{username}/block` | cookie | Block a user (idempotent) |
+| `PUT /v1/users/{username}/block` | cookie | Block a user (idempotent). `400` for yourself, `404` if there's no active user with that name |
 | `DELETE /v1/users/{username}/block` | cookie | Remove *your* block on a user (idempotent) |
 | `GET /v1/posts/` | optional | The feed: everyone's visible posts, newest first. `page_size` 1–100 (default 20), `cursor` = the previous page's `next_cursor` |
 | `GET /v1/posts/{post_id}` | optional | One post, same shape as a feed item |
