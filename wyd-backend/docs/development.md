@@ -20,8 +20,8 @@ wyd-backend/
 │   ├── clients/           # calls to outside HTTP services (HIBP); map transport errors to domain exceptions
 │   ├── services/          # business rules; raise domain exceptions, know nothing about HTTP
 │   ├── routes/v1/         # thin HTTP routers: parse → call service → return a schema
-│   ├── middleware/        # the global per-IP rate limit, in front of every route except /health
-│   ├── utils/             # DB error → domain error translation, shared validators, rate-limit keys and helper
+│   ├── middleware/        # the global per-IP rate limit (every route except /health) and the security headers
+│   ├── utils/             # DB error → domain error translation, shared validators, client IP, rate-limit keys and helper
 │   └── scripts/           # dev tools (print_ddl: show the DDL the models generate)
 ├── alembic/               # migrations (async env.py)
 ├── tests/                 # pytest suite: auth/, users/, posts/, repositories/, db/, plus app-wide tests (CSRF, config, dependencies, client IP, rate limits)

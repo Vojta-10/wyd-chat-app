@@ -52,23 +52,24 @@ Python 3.14 (uv) · FastAPI + Pydantic 2 · SQLAlchemy 2.1 async + asyncpg · Al
 
 ```bash
 cd wyd-backend
-uv sync && cp example.env .env   # fill in a Neon dev-branch URL and a JWT secret
+uv sync && cp example.env .env   # fill in both database URLs (a Neon dev branch), a JWT secret and the two number settings
 uv run alembic upgrade head
 uv run fastapi dev               # http://127.0.0.1:8000/docs
 ```
 
-The tests need only Docker: `docker compose up -d && uv run pytest`. Details, configuration and the code layout are in [docs/development.md](docs/development.md).
+The tests run against Postgres in Docker, not Neon, and read the same `.env`: `docker compose up -d && uv run pytest`. Details, configuration and the code layout are in [docs/development.md](docs/development.md).
 
 ## Status
 
 H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. CI runs on every PR, with secret, workflow and dependency scanning, and only green PRs can be merged and deployed. Next: the `v0.3.0` release, then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
-## Known gaps (top 4)
+## Known gaps (top 5)
 
 - **No password change or reset yet** (M5, together with email).
 - **Per-IP limits are shared by everyone behind one NAT**: on a university network, logged-out readers can use up each other's budget. Logged-in reads and most writes count per user instead.
 - **Rate-limit counters live in memory**, so the app runs one worker until Redis (M7).
 - **Register reveals whether an email is taken** (`409`); slowed down by the register limit, fixed with email sending later.
+- **No email verification**: someone can register with another person's email before they do.
 
 All gaps, with risk and plan: [docs/security.md](docs/security.md#known-security-gaps).
 
