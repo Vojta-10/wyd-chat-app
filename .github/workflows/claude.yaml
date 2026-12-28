@@ -41,7 +41,7 @@ jobs:
           # Optional
           claude_args: |
             --model claude-sonnet-5-6
-            --disallowedTools "Edit, Write, Bash(git commit:*), Bash(git add:*), Bash(git push:*), Bash(git rm:*), Read(./proc/**), Read(.git/config), Bash(git remote:*), Bash(git config:*)"
+            --disallowedTools "Edit, Write, Bash(git commit:*), Bash(git add:*), Bash(git push:*), Bash(git rm:*), Read(//proc/**), Read(.git/config), Bash(git remote:*), Bash(git config:*)"
             --max-turns 50
             --effort medium
             --append-system-prompt-file .claude/ci-agent.md
