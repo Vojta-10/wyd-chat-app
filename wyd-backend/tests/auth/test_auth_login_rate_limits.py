@@ -115,20 +115,6 @@ async def test_auth_login_rate_limits_email_odd_spelling_doesnt_get_around_limit
     )
     assert res.status_code == 401
 
-    # res = await client.post(
-    #     "/v1/auth/login",
-    #     json={"email": EMAIL, "password": "wrong-password"},
-    # )
-    # assert res.status_code == 401
-
-    # assert (
-    #     await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, email.lower())
-    # ).remaining == LOGIN_EMAIL_LIMIT.amount - 1
-
-    # assert (
-    #     await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, EMAIL)
-    # ).remaining == LOGIN_EMAIL_LIMIT.amount - 1
-
 
 async def test_auth_login_rate_limits_success_clears_only_email_ip(
     create_client: ClientFactory,
