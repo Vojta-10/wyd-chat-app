@@ -112,11 +112,13 @@ async def refresh(
 async def logout(
     response: Response,
     session: SessionDep,
-    token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    settings: GetSettingsDep,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    access_token: Annotated[str | None, Cookie(alias=ACCESS_COOKIE_NAME)] = None,
 ) -> dict[str, str]:
     response.delete_cookie(key=ACCESS_COOKIE_NAME, **ACCESS_COOKIE_OPTIONS)
     response.delete_cookie(key=REFRESH_COOKIE_NAME, **REFRESH_COOKIE_OPTIONS)
-    await revoke_session(session, token)
+    await revoke_session(session, refresh_token, access_token, settings)
     return {"detail": "Successfully logged out"}
 
 

@@ -11,7 +11,14 @@ from app.core.constants import (
     REFRESH_COOKIE_NAME,
 )
 from app.models.session import TokenSession
-from tests.helpers import TEST_PASSWORD, ClientFactory, LoginUser, create_token_session
+from app.models.user import User
+from tests.helpers import (
+    TEST_PASSWORD,
+    ClientFactory,
+    LoginUser,
+    create_access_token_test_tool,
+    create_token_session,
+)
 
 
 async def test_auth_logout_happy_path(login: LoginUser) -> None:
@@ -120,6 +127,100 @@ async def test_auth_logout_without_valid_refresh_cookie_still_clears_cookies(
         )
     ).scalar_one()
     assert revoked is None
+
+
+@mark.parametrize("refresh_cookie", [None, "unknown"], ids=["missing", "unknown"])
+async def test_auth_logout_access_cookie_alone_revokes_only_its_session(
+    login: LoginUser, create_client: ClientFactory, refresh_cookie: str | None
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    access_token = user.client.cookies.get(ACCESS_COOKIE_NAME)
+    assert access_token is not None
+    other_device = create_client()
+    other_login = await other_device.post(
+        "/v1/auth/login",
+        json={"email": "vojta123@example.com", "password": TEST_PASSWORD},
+    )
+    assert other_login.status_code == 200
+
+    client = create_client()
+    client.cookies.set(name=ACCESS_COOKIE_NAME, value=access_token)
+    if refresh_cookie == "unknown":
+        client.cookies.set(name=REFRESH_COOKIE_NAME, value=token_urlsafe(32))
+    response = await client.post("/v1/auth/logout")
+    assert response.status_code == 200
+
+    # The original client still has both cookies, like a copy of them would.
+    assert (await user.client.get("/v1/users/me")).status_code == 401
+    assert (await user.client.post("/v1/auth/refresh")).status_code == 401
+    assert (await other_device.get("/v1/users/me")).status_code == 200
+
+
+@mark.parametrize("access_cookie", ["forged", "expired", "foreign-session"])
+async def test_auth_logout_unusable_access_cookie_clears_cookies_revokes_nothing(
+    login: LoginUser,
+    create_client: ClientFactory,
+    session: AsyncSession,
+    access_cookie: str,
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    stranger = await login(username="stranger123", email="stranger@example.com")
+    session_id = (
+        await session.execute(
+            select(TokenSession.family_id).where(TokenSession.user_id == user.id)
+        )
+    ).scalar_one()
+    now = datetime.now(UTC)
+    # Each token is wrong in exactly one way, and names the user's real session.
+    tokens = {
+        "forged": create_access_token_test_tool(
+            user_id=str(user.id), sid=str(session_id), jwt_secret="x" * 32
+        ),
+        "expired": create_access_token_test_tool(
+            user_id=str(user.id),
+            sid=str(session_id),
+            iat=now - timedelta(minutes=30),
+            exp=now - timedelta(minutes=1),
+        ),
+        "foreign-session": create_access_token_test_tool(
+            user_id=str(stranger.id), sid=str(session_id)
+        ),
+    }
+    client = create_client()
+    client.cookies.set(name=ACCESS_COOKIE_NAME, value=tokens[access_cookie])
+
+    response = await client.post("/v1/auth/logout")
+    assert response.status_code == 200
+
+    cookie = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookie.load(header)
+    assert cookie[ACCESS_COOKIE_NAME]["max-age"] == "0"
+    assert cookie[REFRESH_COOKIE_NAME]["max-age"] == "0"
+    assert (await user.client.get("/v1/users/me")).status_code == 200
+
+
+async def test_auth_logout_deactivated_account_access_cookie_alone(
+    login: LoginUser, create_client: ClientFactory, session: AsyncSession
+) -> None:
+    user = await login(username="vojta123", email="vojta123@example.com")
+    access_token = user.client.cookies.get(ACCESS_COOKIE_NAME)
+    assert access_token is not None
+    await session.execute(
+        update(User).where(User.id == user.id).values(is_active=False)
+    )
+    client = create_client()
+    client.cookies.set(name=ACCESS_COOKIE_NAME, value=access_token)
+
+    response = await client.post("/v1/auth/logout")
+    assert response.status_code == 200
+
+    revoked = (
+        await session.execute(
+            select(TokenSession.revoked_at).where(TokenSession.user_id == user.id)
+        )
+    ).scalar_one()
+    assert revoked is not None
 
 
 async def test_auth_logout_all_devices_other_users_sessions_unchanged_only_unrevoked_sessions(  # noqa: E501
