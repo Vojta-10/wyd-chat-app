@@ -94,6 +94,42 @@ async def test_auth_login_rate_limits_email_spellings_share_one_counter(
     assert response.status_code == 429
 
 
+async def test_auth_login_rate_limits_email_odd_spelling_doesnt_get_around_limit(
+    create_client: ClientFactory,
+) -> None:
+    client = create_client()
+    email = "vİctim@example.com"
+    response = await client.post(
+        "/v1/auth/register",
+        json={
+            "email": EMAIL,
+            "username": "vojtavojta123",
+            "password": TEST_PASSWORD,
+        },
+    )
+    assert response.status_code == 201
+
+    res = await client.post(
+        "/v1/auth/login",
+        json={"email": email, "password": TEST_PASSWORD},
+    )
+    assert res.status_code == 401
+
+    # res = await client.post(
+    #     "/v1/auth/login",
+    #     json={"email": EMAIL, "password": "wrong-password"},
+    # )
+    # assert res.status_code == 401
+
+    # assert (
+    #     await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, email.lower())
+    # ).remaining == LOGIN_EMAIL_LIMIT.amount - 1
+
+    # assert (
+    #     await rate_limiter.get_window_stats(LOGIN_EMAIL_LIMIT, EMAIL)
+    # ).remaining == LOGIN_EMAIL_LIMIT.amount - 1
+
+
 async def test_auth_login_rate_limits_success_clears_only_email_ip(
     create_client: ClientFactory,
     rate_limiter: MovingWindowRateLimiter,

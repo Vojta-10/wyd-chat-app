@@ -211,14 +211,37 @@ async def refresh_token_service(
     return (token_session.absolute_expiry, new_refresh_token, new_access_token, now)
 
 
-async def revoke_session(session: AsyncSession, token: str | None) -> None:
-    if token is None:
+async def revoke_session(
+    session: AsyncSession,
+    refresh_token: str | None,
+    access_token: str | None,
+    settings: Settings,
+) -> None:
+    if refresh_token is None and access_token is None:
         return
-    token_session = await get_session_from_refresh_token(
-        session, hash_refresh_token(token)
-    )
+
+    if refresh_token is not None:
+        token_session = await get_session_from_refresh_token(
+            session, hash_refresh_token(refresh_token)
+        )
+    else:
+        token_session = None
+
     if token_session is None:
-        return
+        if access_token is not None:
+            try:
+                user_id, session_id = decode_access_token(
+                    access_token, settings.JWT_SECRET
+                )
+                await revoke_token_session(
+                    session, session_id, user_id, datetime.now(UTC)
+                )
+                return
+            except InvalidToken:
+                return
+        else:
+            return
+
     _, sess = token_session
 
     now = datetime.now(UTC)
