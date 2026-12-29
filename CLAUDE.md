@@ -60,13 +60,13 @@ Enforced in `.claude/settings.json` (the two CLIs in `wyd-backend/.claude/settin
 
 ## Monorepo layout
 
-`wyd-backend/` (FastAPI) and, from F1 (the next milestone), `wyd-frontend/` (not started yet). Each sub-project has its own `CLAUDE.md` with the detailed specs.
+`wyd-backend/` (FastAPI) and `wyd-frontend/` (React; F1, the current milestone: docs and design first, no code yet). Each sub-project has its own `CLAUDE.md` with the detailed specs. The frontend also has `docs/roadmap.md` (the order of work) and `design/` (approved designs).
 
 ## Stack summary
 
 - **Backend:** FastAPI + async SQLAlchemy on PostgreSQL (Neon); see `wyd-backend/CLAUDE.md`. *Planned:* WebSockets (M3), Cloudflare R2 (S3-compatible) for images (M4).
 - **Auth:** Argon2id passwords, short-lived JWT access token + rotating refresh token in httpOnly cookies, server-side sessions, CSRF protection via a required custom header on unsafe methods plus a startup-validated CORS allowlist, rate limits on register/login/refresh, posts, likes, blocks, username changes and public reads, plus a global per-IP baseline (in-memory, so one worker until M7) with the client IP from Railway's `X-Real-IP`, and a breached-password check on register (HIBP k-anonymity, fails closed) (built). *Planned:* a signed CSRF token and Fetch Metadata (RP), TOTP 2FA and OAuth (GitHub/Google) (M5).
-- **Frontend (planned, F1):** React + Vite + TypeScript. In dev, Vite's proxy serves it and the API from one origin. The first deploy uses one custom domain (`app.` + `api.`): different origins but the same *site*, so CORS (with credentials) and cookie settings matter.
+- **Frontend (decided 2026-12-29, not built yet):** a client-only app with React + Vite + TypeScript, TanStack Router and Query, API types generated from FastAPI's OpenAPI schema, Tailwind and Base UI. Reasons and rejected options are in `wyd-frontend/CLAUDE.md`. In dev, Vite's proxy serves it and the API from one origin. The first deploy uses one custom domain (`app.` + `api.`): different origins but the same *site*, so CORS (with credentials) and cookie settings matter.
 - **Tooling:** added just in time, mostly in H1. GitHub Actions CI runs ruff, mypy and pytest on every PR (except ones that change only Markdown) and push to `main`, and pip-audit when dependencies change (built 2026-12-25), plus gitleaks, actionlint and zizmor, a daily audit, and Dependabot (built 2026-12-26). A ruleset on `main` requires a PR with green checks, Railway deploys only after CI passes, and a review-only Claude Code agent answers `@claude` on a PR (built 2026-12-27).
 
 ## Milestones (overview)

@@ -19,7 +19,7 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 | Folder | What it is | Status |
 |---|---|---|
 | [`wyd-backend/`](wyd-backend/README.md) | FastAPI + async SQLAlchemy + PostgreSQL (Neon), on Railway | live |
-| `wyd-frontend/` | React + Vite + TypeScript | planned, next |
+| [`wyd-frontend/`](wyd-frontend/docs/roadmap.md) | React + Vite + TypeScript | in design |
 
 ## Roadmap
 
@@ -29,7 +29,7 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 | Accounts: register, login, profiles | ✅ | v0.1.0 |
 | Social: posts, likes, feed, blocking | ✅ | v0.2.0 |
 | Hardening: tests, sessions, CSRF, rate limits, security headers, breached-password check, CI | ✅ | v0.3.0 |
-| Frontend (React + Vite + TypeScript) | planned | v0.4.0 |
+| Frontend (React + Vite + TypeScript) | in design | v0.4.0 |
 | Real-time direct messages (WebSockets) | planned | v0.5.0 |
 | Group chats and image uploads: **MVP** | planned | v1.0.0 |
 | Reverse proxy in Go (own repo): frontend, API and WebSockets on one origin | planned | v1.1.0 |
