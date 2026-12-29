@@ -12,13 +12,14 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 - Invariants enforced in PostgreSQL: unique indexes, triggers, `CHECK` constraints, keyset pagination
 - Breached passwords refused at register via HIBP's k-anonymity API, without the password ever leaving the server
 - 650+ tests against a real database (98% line and branch coverage), and an AI-assisted adversarial review with proof-of-concept tests before every merge
+- Only pull requests with green checks reach `main`, and only a green `main` is deployed
 
 ## Repository layout
 
 | Folder | What it is | Status |
 |---|---|---|
 | [`wyd-backend/`](wyd-backend/README.md) | FastAPI + async SQLAlchemy + PostgreSQL (Neon), on Railway | live |
-| `wyd-frontend/` | React + Vite + TypeScript | planned, after hardening |
+| `wyd-frontend/` | React + Vite + TypeScript | planned, next |
 
 ## Roadmap
 
@@ -27,7 +28,7 @@ A social and chat app built milestone by milestone as a learning and portfolio p
 | Walking skeleton: config, database, health check, first deploy | ✅ | v0.0.1 |
 | Accounts: register, login, profiles | ✅ | v0.1.0 |
 | Social: posts, likes, feed, blocking | ✅ | v0.2.0 |
-| Hardening: tests, sessions, CSRF, rate limits, security headers, breached-password check, CI | 🚧 in progress | v0.3.0 |
+| Hardening: tests, sessions, CSRF, rate limits, security headers, breached-password check, CI | ✅ | v0.3.0 |
 | Frontend (React + Vite + TypeScript) | planned | v0.4.0 |
 | Real-time direct messages (WebSockets) | planned | v0.5.0 |
 | Group chats and image uploads: **MVP** | planned | v1.0.0 |

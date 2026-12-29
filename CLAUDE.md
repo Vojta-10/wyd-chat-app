@@ -60,7 +60,7 @@ Enforced in `.claude/settings.json` (the two CLIs in `wyd-backend/.claude/settin
 
 ## Monorepo layout
 
-`wyd-backend/` (FastAPI) and, from F1, `wyd-frontend/` (not started yet). Each sub-project has its own `CLAUDE.md` with the detailed specs.
+`wyd-backend/` (FastAPI) and, from F1 (the next milestone), `wyd-frontend/` (not started yet). Each sub-project has its own `CLAUDE.md` with the detailed specs.
 
 ## Stack summary
 
