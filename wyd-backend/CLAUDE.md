@@ -217,7 +217,7 @@ Principles:
 ### M0–M2: done
 M0 walking skeleton (`v0.0.1`), M1 accounts (`v0.1.0`) and M2 social (`v0.2.0`) are built and deployed on Railway. Migrations run as a pre-deploy step using the direct Neon URL.
 
-### H1: Hardening and safety net → `v0.3.0` (no new features)
+### H1: Hardening and safety net → `v0.3.0` (no new features): done 2026-12-29
 Now that ~15 endpoints exist, manual re-testing hurts. That's the motivation. Do it in this order:
 1. ✅ **Tooling:** ruff config, mypy (strict, fixing existing code), and pre-commit with gitleaks.
 2. ✅ **Tests:** pytest + Docker Postgres. Every `TODO(test)` turned into a real test, including authz-negative and validation-negative tests.

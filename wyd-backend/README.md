@@ -61,7 +61,7 @@ The tests run against Postgres in Docker, not Neon, and read the same `.env`: `d
 
 ## Status
 
-H1 (hardening) is in progress; the latest release is `v0.2.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. CI runs on every PR, with secret, workflow and dependency scanning, and only green PRs can be merged and deployed. Next: the `v0.3.0` release, then the React frontend and real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
+The hardening milestone (H1) is done and released as `v0.3.0`. Built and live: accounts, profiles, posts, likes, the feed, blocking and visibility, server-side sessions, CSRF protection, rate limits (auth, writes, public reads and a global per-IP baseline), security headers, a trusted-hosts check, a request body limit, and a breached-password check on register. CI runs on every PR, with secret, workflow and dependency scanning, and only green PRs can be merged and deployed. Next: the React frontend (F1), then real-time chat. The full roadmap is in the [main README](../README.md#roadmap).
 
 ## Known gaps (top 5)
 
