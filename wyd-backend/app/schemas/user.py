@@ -3,6 +3,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -26,6 +27,7 @@ reserved_usernames = [
     "block",
 ]
 username_constraint = Field(min_length=5, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+type Email = Annotated[EmailStr, AfterValidator(lambda em: em.lower())]
 type PwdType = Annotated[SecretStr, reject_cs_category_chars()]
 
 
@@ -40,7 +42,7 @@ class UserBase(BaseModel):
 class UserAuthBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: PwdType = Field(max_length=128)
-    email: EmailStr = Field(max_length=254)
+    email: Email = Field(max_length=254)
 
 
 class UserCreate(UserBase, UserAuthBase):

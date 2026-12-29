@@ -41,7 +41,7 @@ async def test_auth_login_happy_path(login: LoginUser) -> None:
 
 
 @mark.parametrize(
-    "registered_email, login_email",
+    "stored_email, login_email",
     [
         # upper case in the login only: lower() on the input side is needed
         ("vojta123@example.com", "VOJTA123@EXAMPLE.COM"),
@@ -52,10 +52,15 @@ async def test_auth_login_happy_path(login: LoginUser) -> None:
 async def test_auth_login_email_case_insensitive(
     login: LoginUser,
     create_client: ClientFactory,
-    registered_email: str,
+    session: AsyncSession,
+    stored_email: str,
     login_email: str,
 ) -> None:
-    user = await login(username="vojta123", email=registered_email)
+    user = await login(username="vojta123", email="vojta123@example.com")
+    # Register lowercases the email, but older accounts can be stored with capitals.
+    await session.execute(
+        update(User).where(User.id == user.id).values(email=stored_email)
+    )
     client = create_client()
 
     response = await client.post(
